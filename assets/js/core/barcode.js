@@ -507,11 +507,29 @@ function rotateLuminance(lum, width, height) {
 
 /**
  * 單張影格解碼（純函式，方便測試）：失敗回傳 null。
+ * 預設使用 HybridBinarizer；若 `tryGlobal` 為 true，會在失敗時補試 GlobalHistogramBinarizer（抗反光與低對比）。
  */
-export function decodePixels(rgba, width, height, reader, ZXing, { rotate = false } = {}) {
+export function decodePixels(rgba, width, height, reader, ZXing, { rotate = false, tryGlobal = false, stretch = false } = {}) {
   if (!reader || !ZXing) return null;
 
   let lum = toLuminance(rgba, width, height);
+  if (stretch) {
+    let min = 255;
+    let max = 0;
+    for (let i = 0; i < lum.length; i += 4) {
+      const v = lum[i];
+      if (v < min) min = v;
+      if (v > max) max = v;
+    }
+    const span = max - min;
+    if (span >= 12 && span < 210) {
+      const scale = 255 / span;
+      for (let i = 0; i < lum.length; i += 1) {
+        const v = (lum[i] - min) * scale;
+        lum[i] = v < 0 ? 0 : v > 255 ? 255 : v;
+      }
+    }
+  }
   let w = width;
   let h = height;
   if (rotate) {
@@ -522,21 +540,36 @@ export function decodePixels(rgba, width, height, reader, ZXing, { rotate = fals
   }
 
   const source = new ZXing.RGBLuminanceSource(lum, w, h);
+  const frames = [source, new ZXing.InvertedLuminanceSource(source)];
+  const binarizers =
+    tryGlobal && ZXing.GlobalHistogramBinarizer
+      ? [ZXing.HybridBinarizer, ZXing.GlobalHistogramBinarizer]
+      : [ZXing.HybridBinarizer];
 
-  for (const frame of [source, new ZXing.InvertedLuminanceSource(source)]) {
-    try {
-      const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(frame));
-      const result = reader.decode(bitmap);
-      const text = result?.getText?.();
-      if (text) return text;
-    } catch {
-      /* NotFoundException */
+  for (const Binarizer of binarizers) {
+    for (const frame of frames) {
+      try {
+        const bitmap = new ZXing.BinaryBitmap(new Binarizer(frame));
+        const result = reader.decode(bitmap);
+        const text = result?.getText?.();
+        if (text) return text;
+      } catch {
+        /* NotFoundException */
+      }
     }
   }
   return null;
 }
 
-/** 從照片檔解碼條碼：先試原生 BarcodeDetector，失敗才載入 ZXing */
+function tryDecodeRegion(ctx, x, y, w, h, reader, ZXing, opts = {}) {
+  const { data } = ctx.getImageData(x, y, w, h);
+  return (
+    decodePixels(data, w, h, reader, ZXing, opts) ||
+    decodePixels(data, w, h, reader, ZXing, { ...opts, rotate: true })
+  );
+}
+
+/** 從照片檔解碼條碼：先試原生 BarcodeDetector，失敗才載入 ZXing（含高反光與偏心裁切補救） */
 export async function decodeImageFile(file) {
   if (!file) return null;
 
@@ -575,7 +608,6 @@ export async function decodeImageFile(file) {
     canvas.height = h;
     const ctx = canvas.getContext('2d', { willReadFrequently: true });
     ctx.drawImage(img, 0, 0, w, h);
-    const { data } = ctx.getImageData(0, 0, w, h);
 
     const hints = new Map();
     hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
@@ -592,20 +624,34 @@ export async function decodeImageFile(file) {
     const reader = new ZXing.MultiFormatReader();
     reader.setHints(hints);
 
-    const whole = decodePixels(data, w, h, reader, ZXing);
-    if (whole) return whole;
-
-    const rotated = decodePixels(data, w, h, reader, ZXing, { rotate: true });
-    if (rotated) return rotated;
+    /* 第一輪：全圖與中央裁切高速解碼（水平 + 垂直） */
+    const fast = tryDecodeRegion(ctx, 0, 0, w, h, reader, ZXing);
+    if (fast) return fast;
 
     const cw = Math.round(w * 0.86);
     const ch = Math.round(h * 0.86);
     const cx = Math.round((w - cw) / 2);
     const cy = Math.round((h - ch) / 2);
-    const crop = ctx.getImageData(cx, cy, cw, ch);
-    const cropHit = decodePixels(crop.data, cw, ch, reader, ZXing);
-    if (cropHit) return cropHit;
-    return decodePixels(crop.data, cw, ch, reader, ZXing, { rotate: true });
+    const fastCrop = tryDecodeRegion(ctx, cx, cy, cw, ch, reader, ZXing);
+    if (fastCrop) return fastCrop;
+
+    /* 第二輪：全圖補試 GlobalHistogramBinarizer + 對比拉伸（抗強烈反光與深藍條碼） */
+    const enhanced = tryDecodeRegion(ctx, 0, 0, w, h, reader, ZXing, { tryGlobal: true, stretch: true });
+    if (enhanced) return enhanced;
+
+    /* 第三輪：中央與上下分區裁切（救偏心或邊緣雜訊較多的照片） */
+    const regions = [
+      [cx, cy, cw, ch],
+      [0, Math.round(h * 0.35), w, Math.round(h * 0.65)],
+      [0, 0, w, Math.round(h * 0.65)],
+    ];
+    for (const [rx, ry, rw, rh] of regions) {
+      if (rw < 40 || rh < 40) continue;
+      const hit = tryDecodeRegion(ctx, rx, ry, rw, rh, reader, ZXing, { tryGlobal: true, stretch: true });
+      if (hit) return hit;
+    }
+
+    return null;
   } catch {
     return null;
   } finally {

@@ -1117,11 +1117,13 @@ export function renderScan(view, ctx) {
     }
 
     if (ocr.status === 'found') {
-      const title = ocr.autoFilled
-        ? '讀到這些日期，點一下填入'
-        : ocr.trusted
-          ? '數字讀得清楚，但不敢斷定哪個是到期日，請點選填入'
-          : '辨識信心偏低，請挑一個正確的日期（或直接用日曆選）';
+      const title = ocr.onlyMade
+        ? '只讀到製造日期（MFG），已先帶入供參考，請依保存期限調整'
+        : ocr.autoFilled
+          ? '讀到這些日期，點一下填入'
+          : ocr.trusted
+            ? '數字讀得清楚，但不敢斷定哪個是到期日，請點選填入'
+            : '辨識信心偏低，請挑一個正確的日期（或直接用日曆選）';
       box.innerHTML = `
         <div class="ocr-panel">
           ${thumb}
@@ -1134,7 +1136,7 @@ export function renderScan(view, ctx) {
                   (c) => `
                 <button type="button" class="date-cand${c.iso === draft.expiry ? ' is-picked' : ''}" data-iso="${c.iso}">
                   ${fmtDate(c.iso)}
-                  <small>${relativeZh(daysLeft(c.iso))}</small>
+                  <small>${c.isMade ? '製造日 · ' : ''}${relativeZh(daysLeft(c.iso))}</small>
                 </button>`
                 )
                 .join('')}
@@ -1361,11 +1363,14 @@ export function renderScan(view, ctx) {
         const trusted = candidates.filter((c) => c.trusted && !c.ambiguous);
         ocr.trusted = candidates.some((c) => c.trusted);
         const best = trusted.length ? pickExpiry(trusted) : null;
+        const pickedCand = best ? candidates.find((c) => c.iso === best) : null;
+        ocr.onlyMade = Boolean(pickedCand?.isMade);
         ocr.autoFilled = Boolean(best);
         if (best) setExpiry(best);
       } else {
         ocr.status = 'none';
         ocr.trusted = false;
+        ocr.onlyMade = false;
         ocr.autoFilled = false;
       }
       renderOcrBox();

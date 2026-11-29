@@ -12,6 +12,7 @@ const CATEGORY_RULES = [
     id: 'water',
     unit: '瓶',
     keys: [
+      '包裝飲用水',
       '礦泉水',
       '天然水',
       '純水',
@@ -19,6 +20,7 @@ const CATEGORY_RULES = [
       '海洋水',
       '離子水',
       '氣泡水',
+      '飲用水',
       '飲料水',
       '礦泉',
       '桶裝水',
@@ -34,6 +36,43 @@ const CATEGORY_RULES = [
     ],
   },
   {
+    id: 'hygiene',
+    unit: '包',
+    keys: [
+      '酒精濕紙巾',
+      '濕紙巾',
+      '柔濕巾',
+      '潔膚巾',
+      '濕巾',
+      '乾洗手',
+      '衛生紙',
+      '面紙',
+      '紙巾',
+      '口罩',
+      '香皂',
+      '肥皂',
+      '洗手乳',
+      '洗手',
+      '沐浴乳',
+      '沐浴',
+      '洗髮',
+      '牙刷',
+      '牙膏',
+      '牙線',
+      '衛生棉',
+      '尿布',
+      'mask',
+      'tissue',
+      'wipe',
+      'soap',
+      'shampoo',
+      'toothpaste',
+      'sanitary',
+      'diaper',
+      'hygiene',
+    ],
+  },
+  {
     id: 'firstaid',
     unit: '盒',
     keys: [
@@ -43,6 +82,8 @@ const CATEGORY_RULES = [
       '繃帶',
       '紗布',
       '優碘',
+      '酒精棉',
+      '藥用酒精',
       '酒精',
       '急救包',
       '急救箱',
@@ -64,33 +105,6 @@ const CATEGORY_RULES = [
     keys: ['電池', '手電筒', '頭燈', '行動電源', '蠟燭', '照明', 'battery', 'batteries', 'flashlight', 'lamp', 'bulb'],
   },
   {
-    id: 'hygiene',
-    unit: '包',
-    keys: [
-      '口罩',
-      '濕紙巾',
-      '衛生紙',
-      '面紙',
-      '紙巾',
-      '肥皂',
-      '洗手',
-      '沐浴',
-      '牙刷',
-      '衛生棉',
-      '尿布',
-      '乾洗手',
-      'mask',
-      'tissue',
-      'wipe',
-      'soap',
-      'shampoo',
-      'toothpaste',
-      'sanitary',
-      'diaper',
-      'hygiene',
-    ],
-  },
-  {
     id: 'tools',
     unit: '個',
     keys: ['哨子', '口哨', '求生哨', '雨衣', '暖暖包', '刀', '繩', '手套', '膠帶', '剪刀', '打火機', '開罐器', 'tape', 'rope', 'knife', 'tool', 'glove'],
@@ -109,6 +123,7 @@ const CATEGORY_RULES = [
       '拉麵',
       '拌麵',
       '炸醬麵',
+      '炸酱麵',
       '牛肉麵',
       '乾麵',
       '炒麵',
@@ -122,6 +137,21 @@ const CATEGORY_RULES = [
       '餅乾',
       '蛋白餅',
       '蘇打餅',
+      '小熊餅',
+      '夾心餅',
+      '威化餅',
+      '脆餅',
+      '煎餅',
+      '米餅',
+      '仙貝',
+      '蛋捲',
+      '泡芙',
+      '洋芋片',
+      '薯片',
+      '堅果',
+      '肉乾',
+      '麥片',
+      '八寶粥',
       '罐頭',
       '調理包',
       '花生醬',
@@ -137,8 +167,12 @@ const CATEGORY_RULES = [
       '茶',
       '咖啡',
       '牛奶',
+      '保久乳',
+      '豆漿',
       'snack',
       'biscuit',
+      'cracker',
+      'cookie',
       'cereal',
       'canned',
       'noodle',
@@ -157,7 +191,6 @@ const CATEGORY_RULES = [
 ];
 
 const UNIT_PATTERNS = [
-  [/(\d+\s*(?:入|包))|袋裝|包/i, '包'],
   [/(杯麵|桶麵|碗麵|杯)/i, '碗'],
   [/(罐頭|罐裝|易開罐|罐)/i, '罐'],
   [/(盒裝|盒|棉花棒|口罩)/i, '盒'],
@@ -166,7 +199,9 @@ const UNIT_PATTERNS = [
   [/(條|能量棒|繩)/i, '條'],
   [/(件|雨衣)/i, '件'],
   [/(顆|電池|行動電源)/i, '顆'],
-  [/(瓶|水|離子水|氣泡水|ml|l\b)/i, '瓶'],
+  [/(香皂|肥皂)/i, '個'],
+  [/(\d+\s*(?:抽|入|包))|袋裝|重量包|(?<!外)包(?!裝)/i, '包'],
+  [/(瓶|包裝飲用水|礦泉水|竹炭水|天然水|純水|離子水|氣泡水|ml|l\b)/i, '瓶'],
 ];
 
 export function normalizeBarcode(raw) {
@@ -176,6 +211,7 @@ export function normalizeBarcode(raw) {
 
 /**
  * 依商品名稱、分類標籤與包裝容量字串推斷分類與建議單位。
+ * 採用最長關鍵字優先匹配，避免「酒精濕紙巾」誤判成急救酒精。
  * @returns {{ category: string, unit: string }}
  */
 export function inferItemMeta(name = '', tags = [], quantity = '') {
@@ -184,21 +220,32 @@ export function inferItemMeta(name = '', tags = [], quantity = '') {
 
   let category = 'other';
   let defaultUnit = '個';
+  let bestLen = 0;
 
   for (const rule of CATEGORY_RULES) {
-    if (rule.keys.some((k) => haystack.includes(k))) {
-      category = rule.id;
-      defaultUnit = rule.unit;
-      break;
+    for (const k of rule.keys) {
+      if (haystack.includes(k) && k.length > bestLen) {
+        bestLen = k.length;
+        category = rule.id;
+        defaultUnit = rule.unit;
+      }
     }
   }
 
   let unit = defaultUnit;
   const unitHaystack = `${text} ${quantity || ''}`;
+  if (category === 'water') {
+    if (/(箱)/i.test(unitHaystack)) unit = '箱';
+    else if (/(罐)/i.test(unitHaystack)) unit = '罐';
+    else unit = '瓶';
+    return { category, unit };
+  }
+
   for (const [re, candidate] of UNIT_PATTERNS) {
     if (re.test(unitHaystack)) {
-      /* 非液體食物出現 "ml" 還是保留食品預設或罐／瓶；水類優先瓶 */
+      /* 非液體食物或急救品出現 "ml" 或 "支" 避免誤判 */
       if (candidate === '瓶' && category === 'firstaid') continue;
+      if (candidate === '支' && /棉花棒/.test(unitHaystack)) continue;
       unit = candidate;
       break;
     }

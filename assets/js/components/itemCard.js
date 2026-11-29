@@ -1,4 +1,4 @@
-import { statusOf, fmtDate, addMonthsISO, todayISO } from '../core/dates.js';
+import { statusOf, fmtDate, addMonthsISO, todayISO, pickExpiry } from '../core/dates.js';
 import {
   getState,
   getCategory,
@@ -199,10 +199,14 @@ export function openRestockSheet(item, { onSaved } = {}) {
             },
           });
           if (!bodyEl.isConnected) return;
-          const best = candidates.find((c) => c.trusted && !c.ambiguous) || candidates[0];
+          const trusted = candidates.filter((c) => c.trusted && !c.ambiguous);
+          const bestIso = pickExpiry(trusted.length ? trusted : candidates);
+          const best = bestIso ? candidates.find((c) => c.iso === bestIso) : null;
           if (best) {
             dateInput.value = best.iso;
-            hint.textContent = `已帶入辨識日期：${fmtDate(best.iso)}`;
+            hint.textContent = best.isMade
+              ? `讀到製造日期（MFG）：${fmtDate(best.iso)}（請依保存期限調整）`
+              : `已帶入辨識日期：${fmtDate(best.iso)}`;
             haptic('success');
           } else {
             hint.textContent = '未能辨識出明確日期，請手動選擇。';
@@ -390,10 +394,14 @@ export function openItemEditor(item, { onSaved, onDeleted } = {}) {
             },
           });
           if (!bodyEl.isConnected) return;
-          const best = candidates.find((c) => c.trusted && !c.ambiguous) || candidates[0];
+          const trusted = candidates.filter((c) => c.trusted && !c.ambiguous);
+          const bestIso = pickExpiry(trusted.length ? trusted : candidates);
+          const best = bestIso ? candidates.find((c) => c.iso === bestIso) : null;
           if (best) {
             expiryInput.value = best.iso;
-            ocrHint.textContent = `已帶入辨識日期：${fmtDate(best.iso)}（可依需求修改）`;
+            ocrHint.textContent = best.isMade
+              ? `讀到製造日期（MFG）：${fmtDate(best.iso)}（請依保存期限調整）`
+              : `已帶入辨識日期：${fmtDate(best.iso)}（可依需求修改）`;
             haptic('success');
           } else {
             ocrHint.textContent = '找不到可用日期，請試著避開反光或直接點日曆選擇。';

@@ -135,19 +135,58 @@ const FULLWIDTH = {
   '—': '-',
   '–': '-',
   '−': '-',
+  '：': ':',
   '　': ' ',
 };
 
-function normalizeDateText(text) {
-  return String(text ?? '')
+const MONTH_MAP = {
+  jan: 1,
+  january: 1,
+  feb: 2,
+  february: 2,
+  mar: 3,
+  march: 3,
+  apr: 4,
+  april: 4,
+  may: 5,
+  jun: 6,
+  june: 6,
+  jul: 7,
+  july: 7,
+  aug: 8,
+  august: 8,
+  sep: 9,
+  sept: 9,
+  september: 9,
+  oct: 10,
+  october: 10,
+  nov: 11,
+  november: 11,
+  dec: 12,
+  december: 12,
+};
+
+function normalizeDateLine(line) {
+  return String(line ?? '')
     .replace(/[０-９]/g, (c) => String.fromCharCode(c.charCodeAt(0) - 0xfee0))
-    .replace(/[．。／⁄－—–−　]/g, (c) => FULLWIDTH[c] || c)
+    .replace(/[．。／⁄－—–−：　]/g, (c) => FULLWIDTH[c] || c)
     .replace(/[，,、]/g, ' ')
-    .replace(/\s+/g, ' ')
+    /* OCR 偶爾把年份後的點辨識成冒號（如 2026:05 22），只修四碼年份後的冒號以免誤傷時間 12:53 */
+    .replace(/((?:19|20)\d{2}):(?=\d{1,2}\b)/g, '$1.')
+    .replace(/[ \t]+/g, ' ')
     .trim();
 }
 
-/** OCR 有時會在每個字元之間插空白，這裡把「數字 空白 數字」黏回去 */
+/** 保留換行結構的日期正規化，避免「製造2026.11.21」跨行誤扣下一行效期的分數 */
+function normalizeDateText(text) {
+  return String(text ?? '')
+    .split(/\r?\n/)
+    .map(normalizeDateLine)
+    .filter(Boolean)
+    .join('\n');
+}
+
+/** OCR 有時會在每個字元之間插空白，這裡把同一行內「數字 空白 數字」黏回去 */
 function tightenDates(text) {
   let out = text;
   for (let i = 0; i < 3; i += 1) {
@@ -158,16 +197,55 @@ function tightenDates(text) {
   return out;
 }
 
-const EXPIRY_WORDS = /(賞味|期限|到期|有效|EXP|BB|BEST\s*BEFORE|USE\s*BY)/i;
-const MADE_WORDS = /(製造|生產|加工|MFG|MANUFACTURED?|PACKED|PRD)/i;
-const UNIT_WORDS = /^\s*(個|入|枚|包|袋|本|支|片|粒|組|箱|杯|匙|大匙|小匙|人份|份|倍|kg|g|mg|ml|l|%|cm|mm|度)/i;
+const EXPIRY_WORDS = /(賞味|期限|到期|有效|此日期前|EXP(?:IRY)?|BB|BBE|BEST\s*BEFORE|USE\s*BY)/i;
+const MADE_WORDS = /(製造|制造|生產|生产|加工|造日期|[MN]F[GD6](?=\s*[:\d])|MANUFACTURED?|PACKED|PRD|PROD(?:UCTION)?)/i;
+const UNIT_WORDS =
+  /^\s*(個|入|枚|包|袋|本|支|片|粒|組|箱|杯|匙|大匙|小匙|人份|份|倍|公克|毫克|大卡|卡|公斤|公升|毫升|抽|張|顆|瓶|罐|盒|捲|條|件|kg|g|mg|ml|l|kcal|cal|oz|lb|%|cm|mm|度|±|~|～)/i;
 
-function contextScore(flat, start) {
-  const before = flat.slice(Math.max(0, start - 24), start);
-  let score = 0;
-  if (EXPIRY_WORDS.test(before)) score += 26;
-  if (MADE_WORDS.test(before)) score -= 34;
-  return score;
+function analyzeContext(source, start, prevDateEnd) {
+  const lineStart = source.lastIndexOf('\n', start - 1) + 1;
+  const sameLineFrom = Math.max(lineStart, prevDateEnd, start - 26);
+  const sameLineBefore = source.slice(sameLineFrom, start);
+
+  let isExpiry = EXPIRY_WORDS.test(sameLineBefore);
+  let isMade = MADE_WORDS.test(sameLineBefore);
+
+  /* 同行若同時有兩種詞，以距離日期較近者為準 */
+  if (isExpiry && isMade) {
+    const expIdx = sameLineBefore.search(EXPIRY_WORDS);
+    const madeIdx = sameLineBefore.search(MADE_WORDS);
+    if (expIdx > madeIdx) isMade = false;
+    else isExpiry = false;
+  }
+
+  /* 同行沒有關鍵字時，才往上一行檢查（僅限上一行本身沒有日期，且不是「製造日期」標題行） */
+  if (!isExpiry && !isMade && lineStart > 0) {
+    const prevLineEnd = lineStart - 1;
+    if (prevDateEnd <= prevLineEnd) {
+      const prevLineStart = source.lastIndexOf('\n', prevLineEnd - 1) + 1;
+      if (prevDateEnd <= prevLineStart) {
+        const prevLine = source.slice(prevLineStart, prevLineEnd);
+        if (EXPIRY_WORDS.test(prevLine) && !MADE_WORDS.test(prevLine)) {
+          return { bonus: 14, isExpiry: true, isMade: false };
+        }
+        if (MADE_WORDS.test(prevLine) && !EXPIRY_WORDS.test(prevLine)) {
+          return { bonus: -28, isExpiry: false, isMade: true };
+        }
+      }
+    }
+  }
+
+  let bonus = 0;
+  if (isExpiry) bonus += 28;
+  if (isMade) bonus -= 42;
+  return { bonus, isExpiry, isMade };
+}
+
+function yearPlausibilityBonus(year) {
+  const now = thisYear();
+  if (year >= now - 3 && year <= now + 12) return 4;
+  if (year > now + 15 || year < now - 10) return -28;
+  return 0;
 }
 
 function thisYear() {
@@ -177,8 +255,8 @@ function thisYear() {
 const DATE_PATTERNS = [
   {
     kind: 'ymd',
-    /* 2026.11.13 / 2026年11月13日 / 2026 11 13（OCR 斷行、斷字都吃） */
-    re: /(?<!\d)((?:19|20)\d{2})\s*(?:[.\-/_年]\s*|\s+)(\d{1,2})\s*(?:[.\-/_月]\s*|\s+)(\d{1,2})\s*日?(?!\d)/g,
+    /* 2026.11.13 / 2026年11月13日 / 2026 11 13（同一行或斷行皆支援） */
+    re: /(?<!\d)((?:19|20)\d{2})[ \t]*(?:[.\-/_年][ \t]*|[ \t]+)(\d{1,2})[ \t]*(?:[.\-/_月][ \t]*|[ \t]+)(\d{1,2})[ \t]*日?(?!\d)/g,
     build: (y, m, d) => [{ y: +y, m: +m, d: +d, score: 100 }],
   },
   {
@@ -187,15 +265,77 @@ const DATE_PATTERNS = [
     build: (y, m, d) => [{ y: +y, m: +m, d: +d, score: 96 }],
   },
   {
+    kind: 'ymd_semi',
+    /* OCR 漏掉其中一個點：2027.0505 或 202705.05 */
+    re: /(?<!\d)((?:19|20)\d{2})[ \t]*[.\-/_年][ \t]*(0[1-9]|1[0-2])(0[1-9]|[12]\d|3[01])(?!\d)/g,
+    build: (y, m, d) => [{ y: +y, m: +m, d: +d, score: 94 }],
+  },
+  {
+    kind: 'ymd_semi2',
+    re: /(?<!\d)((?:19|20)\d{2})(0[1-9]|1[0-2])[ \t]*[.\-/_月][ \t]*(\d{1,2})[ \t]*日?(?!\d)/g,
+    build: (y, m, d) => [{ y: +y, m: +m, d: +d, score: 94 }],
+  },
+  {
     kind: 'roc',
-    re: /(?:民國|民)\s*(\d{2,3})\s*[.\-/_年]?\s*(\d{1,2})\s*[.\-/_月]?\s*(\d{1,2})\s*日?/g,
+    re: /(?:民國|民)[ \t]*(\d{2,3})[ \t]*[.\-/_年]?[ \t]*(\d{1,2})[ \t]*[.\-/_月]?[ \t]*(\d{1,2})[ \t]*日?/g,
     build: (y, m, d) => [{ y: +y + 1911, m: +m, d: +d, score: 94 }],
   },
   {
     kind: 'roc3',
     /* 台灣包裝常見的民國年：115.11.13 / 115年11月13日（100–199 → 2011–2110） */
-    re: /(?<!\d)(1\d{2})\s*[.\-/_年]\s*(\d{1,2})\s*[.\-/_月]\s*(\d{1,2})\s*日?(?!\d)/g,
+    re: /(?<!\d)(1\d{2})[ \t]*[.\-/_年][ \t]*(\d{1,2})[ \t]*[.\-/_月][ \t]*(\d{1,2})[ \t]*日?(?!\d)/g,
     build: (y, m, d) => [{ y: +y + 1911, m: +m, d: +d, score: 92 }],
+  },
+  {
+    kind: 'dmy8',
+    /* 進口日用品常見的 8 碼無分隔格式：MFG:15072026（DDMMYYYY）或 07152026（MMDDYYYY） */
+    re: /(?<!\d)(\d{2})(\d{2})((?:19|20)\d{2})(?!\d)/g,
+    build: (a, b, y) => {
+      const A = +a;
+      const B = +b;
+      const Y = +y;
+      const dmyValid = B >= 1 && B <= 12 && A >= 1 && A <= daysInMonth(Y, B);
+      const mdyValid = A >= 1 && A <= 12 && B >= 1 && B <= daysInMonth(Y, A);
+      if (dmyValid && !mdyValid) return [{ y: Y, m: B, d: A, score: 92 }];
+      if (mdyValid && !dmyValid) return [{ y: Y, m: A, d: B, score: 88 }];
+      if (dmyValid && mdyValid) {
+        if (A === B) return [{ y: Y, m: B, d: A, score: 90 }];
+        /* 台灣／東南亞／歐洲標示以 DDMMYYYY 較常見 */
+        return [
+          { y: Y, m: B, d: A, score: 84 },
+          { y: Y, m: A, d: B, score: 74, ambiguous: true },
+        ];
+      }
+      return [];
+    },
+  },
+  {
+    kind: 'en_dmy',
+    /* 15 JUL 2027 / 15-JUL-27 */
+    re: /(?<!\d)(\d{1,2})[ \t.\-/_]+(JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEPT?|SEPTEMBER|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)[ \t.\-/_]+((?:19|20)\d{2}|\d{2})(?!\d)/gi,
+    build: (d, mon, y) => {
+      const m = MONTH_MAP[String(mon).toLowerCase()];
+      const Y = String(y).length === 2 ? 2000 + +y : +y;
+      return m ? [{ y: Y, m, d: +d, score: 94 }] : [];
+    },
+  },
+  {
+    kind: 'en_mdy',
+    /* JUL 15 2027 / 2027 JUL 15 */
+    re: /(JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEPT?|SEPTEMBER|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)[ \t.\-/_]+(\d{1,2})[ \t.\-/_]+((?:19|20)\d{2}|\d{2})(?!\d)/gi,
+    build: (mon, d, y) => {
+      const m = MONTH_MAP[String(mon).toLowerCase()];
+      const Y = String(y).length === 2 ? 2000 + +y : +y;
+      return m ? [{ y: Y, m, d: +d, score: 92 }] : [];
+    },
+  },
+  {
+    kind: 'en_ymd',
+    re: /(?<!\d)((?:19|20)\d{2})[ \t.\-/_]+(JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEPT?|SEPTEMBER|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)[ \t.\-/_]+(\d{1,2})(?!\d)/gi,
+    build: (y, mon, d) => {
+      const m = MONTH_MAP[String(mon).toLowerCase()];
+      return m ? [{ y: +y, m, d: +d, score: 94 }] : [];
+    },
   },
   {
     kind: 'compact',
@@ -204,16 +344,13 @@ const DATE_PATTERNS = [
     build: (y, rest) => {
       const Y = +y;
       const out = [];
-      /* 3 位數殘留（113）要同時試 11/3 和 1/13，所以月份最多取 2 位 */
       for (let mlen = Math.min(2, rest.length - 1); mlen >= 1; mlen -= 1) {
         const m = +rest.slice(0, mlen);
         const d = +rest.slice(mlen);
         if (m < 1 || m > 12) continue;
         if (d < 1 || d > daysInMonth(Y, m)) continue;
-        /* 兩位數月份（11月3日）比一位數月份（1月13日）常見一點點 */
         out.push({ y: Y, m, d, score: mlen === 2 ? 72 : 66 });
       }
-      /* 兩種切法都說得通（2028113 → 11/3 或 1/13）→ 標記為歧義，只能讓使用者自己挑 */
       if (out.length > 1) for (const o of out) o.ambiguous = true;
       return out;
     },
@@ -221,64 +358,76 @@ const DATE_PATTERNS = [
   {
     kind: 'dmy',
     /* 13/11/2026 或 11/13/2026：依數字大小判斷是日先還是月先 */
-    re: /(?<!\d)(\d{1,2})\s*[.\-/_]\s*(\d{1,2})\s*[.\-/_]\s*((?:19|20)\d{2})(?!\d)/g,
+    re: /(?<!\d)(\d{1,2})[ \t]*[.\-/_][ \t]*(\d{1,2})[ \t]*[.\-/_][ \t]*((?:19|20)\d{2})(?!\d)/g,
     build: (a, b, y) => {
       const A = +a;
       const B = +b;
       const Y = +y;
-      if (A > 12) return [{ y: Y, m: B, d: A, score: 80 }];
-      if (B > 12) return [{ y: Y, m: A, d: B, score: 78 }];
+      if (A > 12) return [{ y: Y, m: B, d: A, score: 86 }];
+      if (B > 12) return [{ y: Y, m: A, d: B, score: 84 }];
+      if (A === B) return [{ y: Y, m: A, d: B, score: 84 }];
       return [
         { y: Y, m: A, d: B, score: 74 },
-        { y: Y, m: B, d: A, score: 64 },
+        { y: Y, m: B, d: A, score: 66 },
       ];
     },
   },
   {
     kind: 'dmy2',
     /* 26.11.13（兩位年份）或 13.11.26（日.月.年） */
-    re: /(?<!\d)(\d{1,2})\s*[.\-/]\s*(\d{1,2})\s*[.\-/]\s*(\d{2})(?!\d)/g,
+    re: /(?<!\d)(\d{1,2})[ \t]*[.\-/][ \t]*(\d{1,2})[ \t]*[.\-/][ \t]*(\d{2})(?!\d)/g,
     build: (a, b, yy) => {
       const A = +a;
       const B = +b;
       const C = +yy;
-      if (A > 12 && C <= 12) return [{ y: 2000 + C, m: B, d: A, score: 72 }];
-      if (B > 12 && A <= 12) return [{ y: 2000 + C, m: A, d: B, score: 72 }];
-      if (A >= 20 && A <= 49) return [{ y: 2000 + A, m: B, d: C, score: 74 }];
-      return [{ y: 2000 + C, m: A, d: B, score: 68 }];
+      if (A > 12 && C <= 12) return [{ y: 2000 + C, m: B, d: A, score: 78 }];
+      if (B > 12 && A <= 12) return [{ y: 2000 + C, m: A, d: B, score: 78 }];
+      if (A >= 20 && A <= 49) return [{ y: 2000 + A, m: B, d: C, score: 82 }];
+      return [{ y: 2000 + C, m: A, d: B, score: 72 }];
     },
   },
   {
     kind: 'jp',
     /* 11月13日（沒有年份時用今年） */
-    re: /(?<!\d)(\d{1,2})\s*月\s*(\d{1,2})\s*日/g,
-    build: (m, d) => [{ y: thisYear(), m: +m, d: +d, score: 70 }],
+    re: /(?<!\d)(\d{1,2})[ \t]*月[ \t]*(\d{1,2})[ \t]*日/g,
+    build: (m, d) => [{ y: thisYear(), m: +m, d: +d, score: 62, guessedYear: true }],
   },
   {
     kind: 'ym',
     /* 2026.11：只有年月，取月底（分數刻意壓低，免得蓋掉真正的日期） */
-    re: /(?<!\d)((?:19|20)\d{2})\s*[.\-/_年]\s*(\d{1,2})\s*月?(?!\d)/g,
-    build: (y, m) => [{ y: +y, m: +m, d: 0, score: 45 }],
+    re: /(?<!\d)((?:19|20)\d{2})[ \t]*[.\-/_年][ \t]*(\d{1,2})[ \t]*月?(?!\d)/g,
+    build: (y, m) => [{ y: +y, m: +m, d: 0, score: 45, noDay: true }],
+  },
+  {
+    kind: 'en_my',
+    /* JUL 2027 */
+    re: /(JAN(?:UARY)?|FEB(?:RUARY)?|MAR(?:CH)?|APR(?:IL)?|MAY|JUN(?:E)?|JUL(?:Y)?|AUG(?:UST)?|SEPT?|SEPTEMBER|OCT(?:OBER)?|NOV(?:EMBER)?|DEC(?:EMBER)?)[ \t.\-/_]+((?:19|20)\d{2})(?!\d)/gi,
+    build: (mon, y) => {
+      const m = MONTH_MAP[String(mon).toLowerCase()];
+      return m ? [{ y: +y, m, d: 0, score: 48, noDay: true }] : [];
+    },
   },
   {
     kind: 'my',
-    re: /(?<!\d)(\d{1,2})\s*[.\-/]\s*((?:19|20)\d{2})(?!\d)/g,
-    build: (m, y) => [{ y: +y, m: +m, d: 0, score: 42 }],
+    re: /(?<!\d)(\d{1,2})[ \t]*[.\-/][ \t]*((?:19|20)\d{2})(?!\d)/g,
+    build: (m, y) => [{ y: +y, m: +m, d: 0, score: 42, noDay: true }],
   },
   {
     kind: 'md',
-    /* 11/13、13/11：沒有年份，用今年 */
-    re: /(?<!\d)(\d{1,2})\s*[.\-/]\s*(\d{1,2})(?!\d)/g,
-    build: (a, b, offset, whole) => {
+    /* 11/13、13/11：沒有年份，用今年（過濾掉營養標示小數如 11.8g、1.6公克、pH 7.3） */
+    re: /(?<!\d)(\d{1,2})([.\-/])(\d{1,2})(?!\d)/g,
+    build: (a, sep, b, offset, whole) => {
       const A = +a;
       const B = +b;
-      const tail = String(whole || '').slice(offset + String(a).length + String(b).length + 1);
-      /* `1/2 個`、`3/4 杯` 這類比例／份量不要當日期 */
-      if (UNIT_WORDS.test(tail) && A < 10 && B < 10) return [];
+      const matchLen = String(a).length + String(sep).length + String(b).length;
+      const tail = String(whole || '').slice(offset + matchLen);
+      if (UNIT_WORDS.test(tail)) return [];
+      /* 單點小數（如 11.8、7.3、60.6）若第二段只有 1 碼多半是小數點而非日期 */
+      if (sep === '.' && String(b).length === 1) return [];
       const Y = thisYear();
-      if (A > 12 && B <= 12) return [{ y: Y, m: B, d: A, score: 38 }];
-      if (B > 12 && A <= 12) return [{ y: Y, m: A, d: B, score: 38 }];
-      return [{ y: Y, m: A, d: B, score: 32 }];
+      if (A > 12 && B <= 12) return [{ y: Y, m: B, d: A, score: 34, guessedYear: true }];
+      if (B > 12 && A <= 12) return [{ y: Y, m: A, d: B, score: 34, guessedYear: true }];
+      return [{ y: Y, m: A, d: B, score: 28, guessedYear: true }];
     },
   },
 ];
@@ -288,16 +437,23 @@ function overlaps(spans, start, end) {
 }
 
 function collect(text, { minYear, maxYear }) {
-  const flat = normalizeDateText(text);
+  const lined = normalizeDateText(text);
   const found = [];
 
-  const sources = [flat];
-  const tight = tightenDates(flat);
-  if (tight !== flat) sources.push(tight);
+  const sources = [lined];
+  const tight = tightenDates(lined);
+  if (tight !== lined) sources.push(tight);
+  /* 跨行斷開的「2026.11\n13」也再掃一次單行合併版（降低分數避免跨行雜湊蓋過同行完整日期） */
+  const flat = lined.replace(/\n+/g, ' ');
+  if (flat !== lined) sources.push(flat);
 
-  for (const source of sources) {
+  for (let sIdx = 0; sIdx < sources.length; sIdx += 1) {
+    const source = sources[sIdx];
+    const isFlatFallback = sIdx === sources.length - 1 && flat !== lined;
     const taken = [];
     for (const p of DATE_PATTERNS) {
+      /* 跨行平坦版只用來撈完整 ymd（如 2026.11\n13），不重跑低精度規則避免噪音 */
+      if (isFlatFallback && p.kind !== 'ymd') continue;
       p.re.lastIndex = 0;
       let m;
       while ((m = p.re.exec(source))) {
@@ -307,9 +463,15 @@ function collect(text, { minYear, maxYear }) {
 
         const partsList = p.build(...m.slice(1), m.index, source);
         if (!partsList?.length) continue;
+
+        /* 找這個日期之前最近一個已匹配日期的結尾位置，避免上一個日期的關鍵字洩漏 */
+        let prevDateEnd = 0;
+        for (const [, te] of taken) {
+          if (te <= start && te > prevDateEnd) prevDateEnd = te;
+        }
         taken.push([start, end]);
 
-        const bonus = contextScore(source, start);
+        const ctx = analyzeContext(source, start, prevDateEnd);
         for (const parts of partsList) {
           if (!parts?.y || !parts?.m) continue;
           if (parts.y < minYear || parts.y > maxYear) continue;
@@ -319,12 +481,17 @@ function collect(text, { minYear, maxYear }) {
           const day = parts.d === 0 ? dim : parts.d;
           if (day < 1 || day > dim) continue;
 
+          const flatPenalty = isFlatFallback ? -18 : 0;
           found.push({
             iso: `${parts.y}-${pad2(parts.m)}-${pad2(day)}`,
             raw: m[0].trim(),
             kind: p.kind,
-            score: (parts.score ?? 40) + bonus,
+            score: (parts.score ?? 40) + ctx.bonus + yearPlausibilityBonus(parts.y) + flatPenalty,
             ambiguous: !!parts.ambiguous,
+            isMade: ctx.isMade,
+            isExpiry: ctx.isExpiry,
+            guessedYear: !!parts.guessedYear,
+            noDay: !!parts.noDay,
           });
         }
       }
@@ -335,7 +502,7 @@ function collect(text, { minYear, maxYear }) {
 
 /**
  * 從任意文字中抓出可能的有效期限。
- * @returns {Array<{iso:string, raw:string, kind:string, score:number}>}
+ * @returns {Array<{iso:string, raw:string, kind:string, score:number, ambiguous:boolean, isMade:boolean, isExpiry:boolean, guessedYear:boolean, noDay:boolean}>}
  */
 export function findDates(text, { minYear = 1995, maxYear = 2100 } = {}) {
   if (!text) return [];
@@ -343,30 +510,71 @@ export function findDates(text, { minYear = 1995, maxYear = 2100 } = {}) {
   const merged = new Map();
   for (const item of collect(text, { minYear, maxYear })) {
     const prev = merged.get(item.iso);
-    if (!prev || item.score > prev.score) merged.set(item.iso, item);
+    if (!prev) {
+      merged.set(item.iso, item);
+      continue;
+    }
+    /* 偏好明確非歧義、非猜年、分數更高的解析結果 */
+    const better =
+      (prev.guessedYear && !item.guessedYear) ||
+      (prev.noDay && !item.noDay) ||
+      (prev.guessedYear === item.guessedYear && prev.noDay === item.noDay && item.score > prev.score);
+    if (better) {
+      merged.set(item.iso, {
+        ...item,
+        isMade: item.isMade || (prev.isMade && !item.isExpiry),
+        isExpiry: item.isExpiry || prev.isExpiry,
+      });
+    } else if (item.isMade && !prev.isExpiry) {
+      prev.isMade = true;
+      prev.score = Math.min(prev.score, item.score);
+    }
   }
 
   return [...merged.values()].sort((a, b) => {
+    if (Boolean(a.isMade) !== Boolean(b.isMade)) return Number(a.isMade) - Number(b.isMade);
     if (b.score !== a.score) return b.score - a.score;
-    return Math.abs(daysLeft(a.iso) ?? 0) - Math.abs(daysLeft(b.iso) ?? 0);
+    return (daysLeft(b.iso) ?? 0) - (daysLeft(a.iso) ?? 0);
   });
 }
 
 /**
  * 給定一批日期，選出最像「有效期限」的那一個：
- * 1. 有「賞味期限」等字樣的分數最高（findDates 已排序）
- * 2. 優先未過期（今天之後）且最近的日期；全部過期則取最晚的
+ * 1. 先排除明確標記為「製造日期（MFG）」的日期（若全部皆為製造日才保留）
+ * 2. 有「有效／賞味期限」等明確字樣或完整年月的分數最高
+ * 3. 在合理範圍內（距今 12 年內）的未過期候選中，取最晚者（同包裝常同時印製造日與效期，效期必晚於製造日）
+ * 4. 若全數已過期，同樣取最晚者
  */
 export function pickExpiry(candidates) {
   if (!candidates.length) return null;
   const list = candidates.map((c) => (typeof c === 'string' ? { iso: c, score: 0 } : c));
 
-  const top = Math.max(...list.map((c) => c.score ?? 0));
-  const strong = list.filter((c) => (c.score ?? 0) >= top - 12);
-  const future = strong.filter((c) => (daysLeft(c.iso) ?? 0) >= 0);
-  if (future.length) {
-    return future.sort((a, b) => (daysLeft(a.iso) ?? 0) - (daysLeft(b.iso) ?? 0))[0].iso;
+  const nonMade = list.filter((c) => !c.isMade);
+  const pool = nonMade.length ? nonMade : list;
+
+  const fullDates = pool.filter((c) => !c.guessedYear && !c.noDay);
+  const typedPool = fullDates.length ? fullDates : pool;
+
+  const top = Math.max(...typedPool.map((c) => c.score ?? 0));
+  const strong = typedPool.filter((c) => (c.score ?? 0) >= top - 16);
+
+  const maxFutureDays = 365 * 12;
+  const plausibleFuture = strong.filter((c) => {
+    const d = daysLeft(c.iso);
+    return d !== null && d >= 0 && d <= maxFutureDays;
+  });
+  if (plausibleFuture.length) {
+    /* 若只有一筆帶明確「有效」標記，優先採納；否則取最晚的合理未來日期 */
+    const explicit = plausibleFuture.filter((c) => c.isExpiry);
+    const finalists = explicit.length ? explicit : plausibleFuture;
+    return finalists.sort((a, b) => (daysLeft(b.iso) ?? 0) - (daysLeft(a.iso) ?? 0))[0].iso;
   }
+
+  const anyFuture = strong.filter((c) => (daysLeft(c.iso) ?? 0) >= 0);
+  if (anyFuture.length) {
+    return anyFuture.sort((a, b) => (daysLeft(a.iso) ?? 0) - (daysLeft(b.iso) ?? 0))[0].iso;
+  }
+
   /* 全部都過期了：取最晚的那一個（通常才是最末效期，而不是製造日） */
   return strong.sort((a, b) => (daysLeft(b.iso) ?? 0) - (daysLeft(a.iso) ?? 0))[0].iso;
 }
