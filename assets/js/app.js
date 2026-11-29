@@ -1,6 +1,7 @@
 import { renderHome } from './views/home.js';
 import { renderItems } from './views/items.js';
 import { renderScan } from './views/scan.js';
+import { renderMap } from './views/map.js';
 import { renderSettings } from './views/settings.js';
 import { renderSafe } from './views/safe.js';
 import { getState, subscribe } from './core/store.js';
@@ -32,6 +33,14 @@ const ROUTES = [
     tab: 'scan',
     title: '掃描入包',
     subtitle: '掃描條碼或手動新增',
+    action: null,
+  },
+  {
+    path: 'map',
+    render: renderMap,
+    tab: 'map',
+    title: '補給地圖',
+    subtitle: '即時搜尋附近防災補給店家，一鍵跳轉 Google Maps 導航',
     action: null,
   },
   {

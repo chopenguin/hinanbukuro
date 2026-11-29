@@ -23,6 +23,11 @@
       "url": "./#/scan"
     },
     {
+      "name": "補給地圖",
+      "short_name": "地圖",
+      "url": "./#/map"
+    },
+    {
       "name": "一鍵報平安",
       "short_name": "平安",
       "url": "./#/safe"

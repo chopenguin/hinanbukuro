@@ -649,6 +649,10 @@ svg.ico {
   .tab-label {
     font-size: 9.5px;
   }
+
+  .tab--scan .tab-icon {
+    width: 36px;
+  }
 }
 
 /* Reduced motion & Print ------------------------------------------------- */

@@ -1,6 +1,6 @@
-/* 避難包帖 Service Worker：支援靜態檔案離線開啟，絕不攔截跨網域請求 */
+/* 避難包帖 Service Worker：支援靜態檔案離線開啟，絕不攔截跨網域請求（外部地圖程式庫、圖磚與店家查詢皆不下載快取至本機） */
 
-const CACHE_NAME = 'hinanbukuro-v7';
+const CACHE_NAME = 'hinanbukuro-v8';
 
 const APP_SHELL = [
   './',
@@ -20,6 +20,7 @@ const APP_SHELL = [
   './assets/js/core/haptics.js',
   './assets/js/core/icons.js',
   './assets/js/core/ics.js',
+  './assets/js/core/nearby.js',
   './assets/js/core/ocr.js',
   './assets/js/core/off.js',
   './assets/js/core/safety.js',
@@ -30,6 +31,7 @@ const APP_SHELL = [
   './assets/js/components/itemCard.js',
   './assets/js/views/home.js',
   './assets/js/views/items.js',
+  './assets/js/views/map.js',
   './assets/js/views/safe.js',
   './assets/js/views/scan.js',
   './assets/js/views/settings.js',

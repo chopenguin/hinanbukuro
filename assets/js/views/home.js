@@ -109,6 +109,7 @@ function packHeroHTML(s, animateZero) {
 
         <div class="pack-actions">
           <a class="btn btn--primary btn--sm" href="#/scan">${icon('scan')} 掃描入包</a>
+          <a class="btn btn--console-ghost btn--sm" href="#/map">${icon('map')} 附近補給</a>
           <button type="button" class="btn btn--console-ghost btn--sm" data-template>${icon('listChecks')} 建議清單</button>
         </div>
       </div>
