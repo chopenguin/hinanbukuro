@@ -24,7 +24,7 @@ const ROUTES = [
     tab: 'items',
     title: '避難包',
     subtitle: '盤點、分類與有效期限',
-    action: 'add',
+    action: null,
   },
   {
     path: 'scan',
@@ -187,7 +187,7 @@ navActions?.addEventListener('click', (event) => {
   const btn = event.target.closest('[data-nav-action]');
   if (!btn) return;
   haptic('light');
-  if (btn.dataset.navAction === 'scan' || btn.dataset.navAction === 'add') navigate('#/scan');
+  if (btn.dataset.navAction === 'scan') navigate('#/scan');
 });
 
 function handleNavClick(event) {
@@ -246,11 +246,10 @@ async function renderRoute() {
   const bodyEl = viewEl.querySelector('#pageBody');
 
   navTitle.textContent = route.title;
-  navActions.innerHTML = route.action
-    ? `<button type="button" class="nav-btn" data-nav-action="${route.action}" aria-label="${
-        route.action === 'scan' ? '掃描加入' : '新增物品'
-      }">${icon(route.action === 'scan' ? 'scan' : 'plus')}</button>`
-    : '';
+  navActions.innerHTML =
+    route.action === 'scan'
+      ? `<button type="button" class="nav-btn" data-nav-action="scan" aria-label="掃描加入">${icon('scan')}</button>`
+      : '';
 
   window.scrollTo(0, 0);
   nav.classList.remove('is-scrolled');
