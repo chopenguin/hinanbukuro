@@ -6,7 +6,6 @@ import { renderSettings } from './views/settings.js';
 import { renderSafe } from './views/safe.js';
 import { getState, subscribe } from './core/store.js';
 import { haptic } from './core/haptics.js';
-import { openItemEditor } from './components/itemCard.js';
 import { esc } from './core/ui.js';
 import { icon } from './core/icons.js';
 
@@ -188,8 +187,7 @@ navActions?.addEventListener('click', (event) => {
   const btn = event.target.closest('[data-nav-action]');
   if (!btn) return;
   haptic('light');
-  if (btn.dataset.navAction === 'scan') navigate('#/scan');
-  else if (btn.dataset.navAction === 'add') openItemEditor(null);
+  if (btn.dataset.navAction === 'scan' || btn.dataset.navAction === 'add') navigate('#/scan');
 });
 
 function handleNavClick(event) {

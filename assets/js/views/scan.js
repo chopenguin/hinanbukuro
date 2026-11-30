@@ -61,6 +61,12 @@ function barcodeMeta(barcode) {
 let autoStarted = false;
 
 export function renderScan(view, ctx) {
+  const params = ctx?.params || new URLSearchParams();
+  const rawCat = params.get('cat') || '';
+  const initialCat = rawCat && getState().categories.some((c) => c.id === rawCat) ? rawCat : '';
+  const initialMode = params.get('mode') === 'form' ? 'form' : 'scan';
+  const defaultFormSeed = () => (initialCat ? { category: initialCat } : {});
+
   let scanner = null;
   let draft = null;
   let mode = 'scan'; // 'scan' | 'scan-result' | 'form'
@@ -114,7 +120,7 @@ export function renderScan(view, ctx) {
           startCamera(handleMainBarcode);
         }
       } else if (target === 'form') {
-        if (mode !== 'form') enterForm({});
+        if (mode !== 'form') enterForm(defaultFormSeed());
       }
     });
   }
@@ -467,7 +473,7 @@ export function renderScan(view, ctx) {
     draft = {
       barcode: code,
       name: seedName,
-      category: cached?.category || existingStock?.category || 'other',
+      category: cached?.category || existingStock?.category || initialCat || 'other',
       qty: 1,
       unit: cached?.unit || existingStock?.unit || '個',
       location: existingStock?.location || '',
@@ -1470,7 +1476,7 @@ export function renderScan(view, ctx) {
         drawScan();
         startCamera(handleMainBarcode);
       } else {
-        enterForm({});
+        enterForm(defaultFormSeed());
       }
       return;
     }
@@ -1479,7 +1485,11 @@ export function renderScan(view, ctx) {
 
   /* ---------------------------------------------------------- 啟動 */
 
-  drawScan();
+  if (initialMode === 'form') {
+    enterForm(defaultFormSeed());
+  } else {
+    drawScan();
+  }
 
   return {
     refresh() {},

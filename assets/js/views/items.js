@@ -1,7 +1,7 @@
 import { getState, sortedItems, stats } from '../core/store.js';
 import { statusOf } from '../core/dates.js';
 import { esc, popNumber, bindSpotlightCards } from '../core/ui.js';
-import { itemCardHTML, bindItemCards, openItemEditor, warnSettings } from '../components/itemCard.js';
+import { itemCardHTML, bindItemCards, warnSettings } from '../components/itemCard.js';
 import { getCategoryMeta } from '../data/presets.js';
 import { haptic } from '../core/haptics.js';
 import { icon } from '../core/icons.js';
@@ -40,6 +40,14 @@ export function renderItems(view, ctx) {
   let status = params.get('st') || 'all';
   let query = '';
   let sort = 'expiry';
+
+  const scanUrl = (extra = {}) => {
+    const q = new URLSearchParams();
+    if (category && category !== 'all') q.set('cat', category);
+    if (extra.mode) q.set('mode', extra.mode);
+    const qs = q.toString();
+    return qs ? `#/scan?${qs}` : '#/scan';
+  };
 
   const statusCounts = () => {
     const base = sortedItems({ category, query, sort: 'expiry' });
@@ -188,7 +196,10 @@ export function renderItems(view, ctx) {
     syncClearBtn();
     bindSpotlightCards(grid, '.item-card');
 
-    grid.querySelector('[data-add]')?.addEventListener('click', () => openItemEditor(null));
+    grid.querySelector('[data-add]')?.addEventListener('click', () => {
+      haptic('light');
+      ctx.navigate(scanUrl({ mode: 'form' }));
+    });
     grid.querySelector('[data-reset]')?.addEventListener('click', () => {
       query = '';
       category = 'all';
@@ -316,7 +327,10 @@ export function renderItems(view, ctx) {
       }
     });
 
-    view.querySelector('[data-add-new]').addEventListener('click', () => openItemEditor(null));
+    view.querySelector('[data-add-new]').addEventListener('click', () => {
+      haptic('light');
+      ctx.navigate(scanUrl());
+    });
 
     updateGrid({ animate: true });
   };
