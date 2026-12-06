@@ -1,11 +1,11 @@
 /**
  * 條碼查詢與台灣商品分類／單位自動推斷。
- * 查詢使用 Open Food Facts 公開 API（免金鑰、支援 CORS）。
+ * 僅查詢自建離線商品庫（assets/data/barcodes.json），完全離線可用、不連線外部 API。
  */
 
-const ENDPOINT = 'https://world.openfoodfacts.org/api/v2/product';
-const FIELDS =
-  'product_name,product_name_zh_tw,product_name_zh,product_name_ja,product_name_en,brands,quantity,categories_tags';
+const BUILTIN_DB_URL = new URL('../../data/barcodes.json', import.meta.url).href;
+
+let builtinDbPromise = null;
 
 const CATEGORY_RULES = [
   {
@@ -254,54 +254,51 @@ export function inferItemMeta(name = '', tags = [], quantity = '') {
   return { category, unit };
 }
 
-function cleanName(product) {
-  const candidates = [
-    product.product_name_zh_tw,
-    product.product_name_zh,
-    product.product_name_ja,
-    product.product_name,
-    product.product_name_en,
-  ];
-  const name = candidates.find((n) => typeof n === 'string' && n.trim());
-  return name ? name.trim() : '';
+/** 載入並快取內建自建商品條碼庫（assets/data/barcodes.json），離線亦可查詢。 */
+async function loadBuiltinMap() {
+  if (!builtinDbPromise) {
+    builtinDbPromise = fetch(BUILTIN_DB_URL, { headers: { Accept: 'application/json' } })
+      .then((res) => (res.ok ? res.json() : null))
+      .then((json) => (json && typeof json.items === 'object' && json.items ? json.items : {}))
+      .catch(() => ({}));
+  }
+  return builtinDbPromise;
 }
 
-/** @returns {Promise<null|{name:string, brand:string, quantity:string, category:string, unit:string, source:string}>} */
-export async function lookupBarcode(barcode, { timeout = 7000, signal } = {}) {
+/**
+ * 查詢自建內建條碼庫（純本地靜態 JSON，不連外部網路）。
+ * @returns {Promise<null|{name:string, brand:string, quantity:string, category:string, unit:string, source:string}>}
+ */
+export async function lookupBuiltinBarcode(barcode) {
   const code = normalizeBarcode(barcode);
   if (!code) return null;
 
-  const controller = new AbortController();
-  const timer = setTimeout(() => controller.abort(), timeout);
-  if (signal) signal.addEventListener('abort', () => controller.abort(), { once: true });
+  const map = await loadBuiltinMap();
+  const entry = map[code];
+  if (!entry) return null;
 
-  try {
-    const res = await fetch(`${ENDPOINT}/${code}.json?fields=${FIELDS}`, {
-      signal: controller.signal,
-      headers: { Accept: 'application/json' },
-    });
-    if (!res.ok) return null;
-    const json = await res.json();
-    if (!json || json.status === 0 || json.status === 'failure' || !json.product) return null;
+  const rawName = Array.isArray(entry) ? entry[0] : typeof entry === 'string' ? entry : entry?.name;
+  const name = String(rawName || '').trim();
+  if (!name) return null;
 
-    const product = json.product;
-    const name = cleanName(product);
-    if (!name) return null;
+  const inferred = inferItemMeta(name);
+  const overrideCat = Array.isArray(entry) ? entry[1] : entry?.category;
+  const overrideUnit = Array.isArray(entry) ? entry[2] : entry?.unit;
 
-    const quantity = (product.quantity || '').trim();
-    const inferred = inferItemMeta(name, product.categories_tags, quantity);
+  return {
+    name,
+    brand: '',
+    quantity: '',
+    category: overrideCat || inferred.category,
+    unit: overrideUnit || inferred.unit,
+    source: 'builtin',
+  };
+}
 
-    return {
-      name,
-      brand: (product.brands || '').split(',')[0].trim(),
-      quantity,
-      category: inferred.category,
-      unit: inferred.unit,
-      source: 'off',
-    };
-  } catch {
-    return null;
-  } finally {
-    clearTimeout(timer);
-  }
+/**
+ * 主站預設查詢：查詢自建離線條碼庫（assets/data/barcodes.json）。
+ * @returns {Promise<null|{name:string, brand:string, quantity:string, category:string, unit:string, source:string}>}
+ */
+export async function lookupBarcode(barcode) {
+  return lookupBuiltinBarcode(barcode);
 }

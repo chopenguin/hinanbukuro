@@ -7,7 +7,7 @@
 <meta name="apple-mobile-web-app-status-bar-style" content="default">
 <meta name="apple-mobile-web-app-title" content="避難包帖">
 <title>避難包帖 — 防災用品與有效期限帖</title>
-<meta name="description" content="掃條碼或拍照辨識把防災用品收進避難包、記下有效期限，約好集合點，一鍵用 GPS 傳報平安簡訊。資料只留在你自己的裝置。">
+<meta name="description" content="掃條碼或手動建檔把防災用品收進避難包、記下有效期限並掌握即時提醒。資料只留在你自己的裝置。">
 <meta name="theme-color" content="#f6f4ef" id="metaThemeColor">
 <meta name="color-scheme" content="light dark">
 <script>
@@ -64,10 +64,6 @@
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6.2 9 4l6 2.2L20.5 4v13.8L15 20l-6-2.2L3.5 20z"/><path d="M9 4v13.8M15 6.2V20"/></svg>
         <span>補給地圖</span>
       </a>
-      <a class="side-link" href="#/safe" data-tab="safe">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6.2v5.4c0 4.6 3.2 8.7 7.5 9.9 4.3-1.2 7.5-5.3 7.5-9.9V6.2z"/><path d="m9.2 12.2 2 2 3.8-4"/></svg>
-        <span>平安</span>
-      </a>
       <a class="side-link" href="#/settings" data-tab="settings">
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><circle cx="12" cy="12" r="3"/><path d="M19.4 15a1.65 1.65 0 0 0 .33 1.82l.06.06a2 2 0 1 1-2.83 2.83l-.06-.06a1.65 1.65 0 0 0-1.82-.33 1.65 1.65 0 0 0-1 1.51V21a2 2 0 0 1-4 0v-.09a1.65 1.65 0 0 0-1-1.51 1.65 1.65 0 0 0-1.82.33l-.06.06a2 2 0 1 1-2.83-2.83l.06-.06a1.65 1.65 0 0 0 .33-1.82 1.65 1.65 0 0 0-1.51-1H3a2 2 0 0 1 0-4h.09a1.65 1.65 0 0 0 1.51-1 1.65 1.65 0 0 0-.33-1.82l-.06-.06a2 2 0 1 1 2.83-2.83l.06.06a1.65 1.65 0 0 0 1.82.33h.08a1.65 1.65 0 0 0 1-1.51V3a2 2 0 0 1 4 0v.09a1.65 1.65 0 0 0 1 1.51 1.65 1.65 0 0 0 1.82-.33l.06-.06a2 2 0 1 1 2.83 2.83l-.06.06a1.65 1.65 0 0 0-.33 1.82v.08a1.65 1.65 0 0 0 1.51 1H21a2 2 0 0 1 0 4h-.09a1.65 1.65 0 0 0-1.51 1z"/></svg>
         <span>設定</span>
@@ -86,7 +82,7 @@
   <div class="main-col">
     <div class="offline-banner" id="offlineBanner" hidden>
       <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="m2 2 20 20"/><path d="M8.5 16.5a5 5 0 0 1 7 0M5 12.8a9.8 9.8 0 0 1 4.8-2.4M14.8 10.6a9.8 9.8 0 0 1 4.2 2.2M2.5 9.2a14 14 0 0 1 4-2.4M11 6.1a14 14 0 0 1 10.5 3.1"/><circle cx="12" cy="19.5" r="1"/></svg>
-      <span>目前離線中 — 本地避難包、集合點與 GPS 定位仍可正常使用</span>
+      <span>目前離線中 — 本地避難包與到期提醒仍可正常使用</span>
     </div>
 
     <header class="nav" id="nav">
@@ -125,12 +121,6 @@
         <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M3.5 6.2 9 4l6 2.2L20.5 4v13.8L15 20l-6-2.2L3.5 20z"/><path d="M9 4v13.8M15 6.2V20"/></svg>
       </span>
       <span class="tab-label">地圖</span>
-    </a>
-    <a class="tab" href="#/safe" data-tab="safe">
-      <span class="tab-icon">
-        <svg class="ico" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M12 3 4.5 6.2v5.4c0 4.6 3.2 8.7 7.5 9.9 4.3-1.2 7.5-5.3 7.5-9.9V6.2z"/><path d="m9.2 12.2 2 2 3.8-4"/></svg>
-      </span>
-      <span class="tab-label">平安</span>
     </a>
     <a class="tab" href="#/settings" data-tab="settings">
       <span class="tab-icon">

@@ -8,3 +8,14 @@ Thumbs.db
 # 測試集（OCR 測試照片，不進版控）
 測試集/
 test_runner.html
+
+# 條碼收集工具、本機資料與金鑰（不推上公開 repo）
+collect.html
+assets/js/collector.js
+assets/css/collector.css
+tools/collector-server/
+collector-data/
+.collector.env
+*.sqlite
+*.sqlite-wal
+*.sqlite-shm

@@ -1,4 +1,5 @@
 import { getState, stats, attentionItems } from '../core/store.js';
+import { formatLiters } from '../data/presets.js';
 import { fmtDate, todayISO, weekdayZh } from '../core/dates.js';
 import { esc, bindSpotlightCards } from '../core/ui.js';
 import { bindItemCards, itemRowHTML, openTemplatePicker } from '../components/itemCard.js';
@@ -91,7 +92,7 @@ function packHeroHTML(s, animateZero) {
               <circle class="dial-progress${pct >= 100 ? ' is-complete' : ''}" data-ring-circle cx="50" cy="50" r="${DIAL_R}"
                 transform="rotate(-90 50 50)"
                 stroke-dasharray="${DIAL_CIRC.toFixed(2)}" stroke-dashoffset="${dashOffset.toFixed(2)}" />
-              <circle data-ring-dot cx="${tip.cx}" cy="${tip.cy}" r="3.4" fill="#ffffff" ${initialPct <= 1 ? 'opacity="0"' : ''} />
+              <circle class="dial-dot${pct >= 100 ? ' is-complete' : ''}" data-ring-dot cx="${tip.cx}" cy="${tip.cy}" r="3.4" ${initialPct <= 1 ? 'opacity="0"' : ''} />
             </svg>
             <div class="ring-center">
               <span class="ring-val" data-ring-val>${initialPct}%</span>
@@ -119,14 +120,15 @@ function packHeroHTML(s, animateZero) {
 function hydrationCardHTML(s) {
   const { householdSize = 1 } = getState().settings;
   const targetLiters = householdSize * 9;
-  const targetBottles = householdSize * 15;
-  const waterPct = Math.min(100, Math.round((s.waterQty / Math.max(1, targetBottles)) * 100));
+  const targetMl = targetLiters * 1000;
+  const waterPct = Math.min(100, Math.round((s.waterMl / Math.max(1, targetMl)) * 100));
   const badgeText = waterPct >= 100 ? '已達標' : waterPct >= 50 ? '持續補強' : '需補水';
+  const expiredNote = s.waterExpiredQty ? `・${s.waterExpiredQty} 單位已過期未計入` : '';
 
   return `
     <section class="hydration-card bento-tilt" aria-label="三日飲水儲備">
       <div class="hydration-visual">
-        ${waterBottleSVG({ pct: waterPct, waterQty: s.waterQty })}
+        ${waterBottleSVG({ pct: waterPct, waterQty: s.waterMl })}
       </div>
       <div class="hydration-info">
         <div class="hydration-head">
@@ -135,10 +137,10 @@ function hydrationCardHTML(s) {
         </div>
         <h2 class="hydration-title">三日飲水儲備</h2>
         <div class="hydration-figure">
-          <strong class="num">${s.waterQty}</strong>
-          <span>單位（基準 ${targetBottles} 瓶）</span>
+          <strong class="num">${formatLiters(s.waterMl)}</strong>
+          <span>公升（基準 ${targetLiters} 公升）</span>
         </div>
-        <p class="hydration-sub">${householdSize} 人安全飲水基準：<strong>${targetLiters} 公升</strong></p>
+        <p class="hydration-sub">${householdSize} 人 3 日安全飲水・有效 <strong>${s.waterValidQty}</strong> 單位${expiredNote}</p>
         <div class="hydration-bar" aria-hidden="true">
           <div class="hydration-bar-fill" style="width:${waterPct}%"></div>
         </div>

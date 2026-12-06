@@ -1,4 +1,4 @@
-import { stats, getMeetingPoints } from '../core/store.js';
+import { stats } from '../core/store.js';
 import { locate, locateErrorMessage, formatDistance, coordsText } from '../core/safety.js';
 import {
   DEFAULT_CENTER,
@@ -184,7 +184,7 @@ export function renderMap(view, ctx) {
   const markerById = new Map();
 
   let center = null;
-  let centerMode = 'init'; // 'gps' | 'search' | 'meeting' | 'pan' | 'default'
+  let centerMode = 'init'; // 'gps' | 'search' | 'pan' | 'default'
   let centerLabel = '';
   let userGps = null;
   let radiusMeters = 2000;
@@ -226,7 +226,7 @@ export function renderMap(view, ctx) {
           <div class="empty-mark" aria-hidden="true">${icon('wifiOff')}</div>
           <h3>補給地圖需要網路連線</h3>
           <p>此功能採即時線上查詢附近小北百貨、五金行、量販超市與藥局，不會下載地圖或店家資料庫到本機儲存空間。</p>
-          <p class="faint" style="margin-top:4px">離線期間仍可正常使用「避難包」清單與「平安」頁集合點定位。</p>
+          <p class="faint" style="margin-top:4px">離線期間仍可正常使用「總覽」與「避難包」清單管理。</p>
           <div class="btn-row" style="margin-top:16px">
             <button type="button" class="btn btn--primary" data-retry-online>${icon('refresh')} 重新偵測連線</button>
             <a class="btn btn--ghost" href="#/items">${icon('bag')} 回到避難包</a>
@@ -249,9 +249,6 @@ export function renderMap(view, ctx) {
 
   function renderShell() {
     const need = buildKitNeedBanner();
-    const meetingPoints = getMeetingPoints().filter(
-      (p) => Number.isFinite(p.lat) && Number.isFinite(p.lng)
-    );
 
     view.innerHTML = `
       ${
@@ -299,22 +296,6 @@ export function renderMap(view, ctx) {
             ).join('')}
           </div>
         </div>
-
-        ${
-          meetingPoints.length
-            ? `<div class="map-mp-quick">
-                 <span class="hint">快速定位集合點：</span>
-                 ${meetingPoints
-                   .map(
-                     (pt) =>
-                       `<button type="button" class="chip chip--sm" data-jump-mp="${esc(pt.id)}">${icon('pin')} ${esc(
-                         pt.name
-                       )}</button>`
-                   )
-                   .join('')}
-               </div>`
-            : ''
-        }
 
         <div class="chip-row" data-group-chips role="group" aria-label="店家通路分類"></div>
       </section>
@@ -462,20 +443,6 @@ export function renderMap(view, ctx) {
           updateMapCenterVisuals({ fitRadius: true });
           runStoreSearch();
         }
-      });
-    });
-
-    view.querySelectorAll('[data-jump-mp]').forEach((btn) => {
-      btn.addEventListener('click', () => {
-        const pt = getMeetingPoints().find((p) => p.id === btn.dataset.jumpMp);
-        if (!pt || !Number.isFinite(pt.lat) || !Number.isFinite(pt.lng)) return;
-        haptic('select');
-        center = { lat: pt.lat, lng: pt.lng };
-        centerMode = 'meeting';
-        centerLabel = `集合點：${pt.name}`;
-        mapDirty = false;
-        updateMapCenterVisuals({ fitRadius: true });
-        runStoreSearch();
       });
     });
 
@@ -1033,17 +1000,10 @@ export function renderMap(view, ctx) {
         toast(msg, { type: 'warn' });
       }
       if (!center) {
-        /* 無法取得 GPS 時：優先退回平安頁第一個集合點，再退回台北車站示範點，讓地圖依然立即可用 */
-        const mp = getMeetingPoints().find((p) => Number.isFinite(p.lat) && Number.isFinite(p.lng));
-        if (mp) {
-          center = { lat: mp.lat, lng: mp.lng };
-          centerMode = 'meeting';
-          centerLabel = `集合點：${mp.name}`;
-        } else {
-          center = { lat: DEFAULT_CENTER.lat, lng: DEFAULT_CENTER.lng };
-          centerMode = 'default';
-          centerLabel = DEFAULT_CENTER.label;
-        }
+        /* 無法取得 GPS 時退回台北車站示範點，讓地圖依然立即可用 */
+        center = { lat: DEFAULT_CENTER.lat, lng: DEFAULT_CENTER.lng };
+        centerMode = 'default';
+        centerLabel = DEFAULT_CENTER.label;
         if (L && !map) initMap(center);
         else updateMapCenterVisuals({ fitRadius: true });
         setStatus(`未取得 GPS，先顯示${centerLabel}（可輸入地址或按「定位附近」）`, 'warn');

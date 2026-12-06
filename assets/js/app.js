@@ -3,7 +3,6 @@ import { renderItems } from './views/items.js';
 import { renderScan } from './views/scan.js';
 import { renderMap } from './views/map.js';
 import { renderSettings } from './views/settings.js';
-import { renderSafe } from './views/safe.js';
 import { getState, subscribe } from './core/store.js';
 import { haptic } from './core/haptics.js';
 import { esc } from './core/ui.js';
@@ -40,14 +39,6 @@ const ROUTES = [
     tab: 'map',
     title: '補給地圖',
     subtitle: '即時搜尋附近防災補給店家，一鍵跳轉 Google Maps 導航',
-    action: null,
-  },
-  {
-    path: 'safe',
-    render: renderSafe,
-    tab: 'safe',
-    title: '平安',
-    subtitle: '集合點、緊急專線與報平安',
     action: null,
   },
   {
@@ -227,7 +218,7 @@ async function renderRoute() {
   });
 
   document.title = `${route.title}｜避難包帖`;
-  document.body.dataset.mood = route.tab === 'safe' ? 'safe' : 'default';
+  document.body.dataset.mood = 'default';
 
   viewEl.innerHTML = `
     <div class="page-head" id="pageHead">

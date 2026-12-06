@@ -1,5 +1,5 @@
 import { cameraSupported, BarcodeScanner, decodeImageFile } from '../core/barcode.js';
-import { lookupBarcode, normalizeBarcode, inferItemMeta } from '../core/off.js';
+import { lookupBuiltinBarcode, normalizeBarcode, inferItemMeta } from '../core/off.js';
 import { describeBarcode } from '../core/gtin.js';
 import { recognizeExpiry, recognizeProductName, ocrStatusText } from '../core/ocr.js';
 import {
@@ -12,7 +12,16 @@ import {
   getKnownLocations,
 } from '../core/store.js';
 import { addMonthsISO, todayISO, pickExpiry, fmtDate, relativeZh, daysLeft } from '../core/dates.js';
-import { EXPIRY_KINDS, UNIT_SUGGESTIONS, getCategoryMeta } from '../data/presets.js';
+import {
+  EXPIRY_KINDS,
+  UNIT_SUGGESTIONS,
+  DEFAULT_WATER_VOLUME_ML,
+  WATER_VOLUME_PRESETS,
+  parseVolumeMl,
+  formatVolumeMl,
+  formatLiters,
+  getCategoryMeta,
+} from '../data/presets.js';
 import { esc, toast, pickFile, beep, fileToPreviewURL, sparkleBurst } from '../core/ui.js';
 import { scannerIdleHUD } from '../components/illustrations.js';
 import { haptic } from '../core/haptics.js';
@@ -72,6 +81,7 @@ export function renderScan(view, ctx) {
   let mode = 'scan'; // 'scan' | 'scan-result' | 'form'
   let activeSubTool = null; // null | 'name' | 'expiry' | 'barcode'
   let nameTouched = false;
+  let volumeTouched = false;
   let lookup = { status: 'idle', note: '', source: '' };
   let ocr = { status: 'idle', preview: '', candidates: [], note: '', progress: '' };
   let nameOcr = { status: 'idle', preview: '', candidates: [], text: '', note: '', picked: '', used: false };
@@ -466,6 +476,13 @@ export function renderScan(view, ctx) {
     const seedName = cached?.name || existingStock?.name || '';
 
     nameTouched = Boolean(seedName);
+    const seedCategory = cached?.category || existingStock?.category || initialCat || 'other';
+    const seedVol =
+      cached?.volumeMl ||
+      existingStock?.volumeMl ||
+      parseVolumeMl(seedName) ||
+      (seedCategory === 'water' ? DEFAULT_WATER_VOLUME_ML : null);
+    volumeTouched = Boolean(cached?.volumeMl || existingStock?.volumeMl);
     lookup = { status: 'idle', note: '', source: '' };
     ocr = { status: 'idle', preview: '', candidates: [], note: '', progress: '' };
     nameOcr = { status: 'idle', preview: '', candidates: [], text: '', note: '', picked: '', used: false };
@@ -473,9 +490,10 @@ export function renderScan(view, ctx) {
     draft = {
       barcode: code,
       name: seedName,
-      category: cached?.category || existingStock?.category || initialCat || 'other',
+      category: seedCategory,
       qty: 1,
       unit: cached?.unit || existingStock?.unit || '個',
+      volumeMl: seedVol,
       location: existingStock?.location || '',
       expiry: null,
       expiryKind: existingStock?.expiryKind || '賞味期限',
@@ -603,21 +621,29 @@ export function renderScan(view, ctx) {
     activeSubTool = null;
     existingStock = null;
     nameTouched = Boolean(seed.name);
+    const seedCat = seed.category || 'other';
+    const seedVol =
+      seed.volumeMl || parseVolumeMl(seed.name) || (seedCat === 'water' ? DEFAULT_WATER_VOLUME_ML : null);
+    volumeTouched = Boolean(seed.volumeMl);
     lookup = { status: 'idle', note: '', source: '' };
     ocr = { status: 'idle', preview: '', candidates: [], note: '', progress: '' };
     nameOcr = { status: 'idle', preview: '', candidates: [], text: '', note: '', picked: '', used: false };
     draft = {
       barcode: '',
       name: '',
-      category: 'other',
+      category: seedCat,
       qty: 1,
       unit: '個',
+      volumeMl: seedVol,
       location: '',
       expiry: null,
       expiryKind: '賞味期限',
       note: '',
       ...seed,
     };
+    if (draft.category === 'water' && !draft.volumeMl) {
+      draft.volumeMl = parseVolumeMl(draft.name) || DEFAULT_WATER_VOLUME_ML;
+    }
     drawForm();
     if (draft.barcode) resolveProduct(draft.barcode);
   }
@@ -788,6 +814,23 @@ export function renderScan(view, ctx) {
         </div>
       </div>
 
+      <div class="water-volume-box" id="f-water-box"${draft.category === 'water' ? '' : ' hidden'}>
+        <div class="water-volume-head">
+          <span class="field-label">${icon('water')} 單瓶容量（ml / cc）</span>
+          <span class="water-volume-total" id="f-water-total"></span>
+        </div>
+        <div class="water-volume-input-wrap">
+          <input class="input" id="f-volume" type="number" min="1" max="50000" step="10" inputmode="numeric" placeholder="${DEFAULT_WATER_VOLUME_ML}" value="${esc(draft.volumeMl || '')}">
+          <span class="water-volume-unit">ml / cc</span>
+        </div>
+        <div class="chip-row" data-vol-chips>
+          ${WATER_VOLUME_PRESETS.map(
+            (ml) => `<button type="button" class="chip chip--sm" data-vol-pick="${ml}">${esc(formatVolumeMl(ml))}</button>`
+          ).join('')}
+        </div>
+        <span class="field-hint">1 ml = 1 cc，首頁飲水儲備會依「數量 × 容量」換算總公升數。</span>
+      </div>
+
       <label class="field">
         <span class="field-label">存放位置</span>
         <input class="input" id="f-location" maxlength="40" placeholder="例如：玄關櫃・下層" value="${esc(draft.location)}" list="scan-locations-list">
@@ -936,6 +979,15 @@ export function renderScan(view, ctx) {
       event.target.classList.remove('is-invalid');
       draft.name = event.target.value;
       nameTouched = Boolean(draft.name.trim());
+      if (draft.category === 'water' && !volumeTouched) {
+        const parsed = parseVolumeMl(draft.name);
+        if (parsed) {
+          draft.volumeMl = parsed;
+          const volInput = $('#f-volume');
+          if (volInput) volInput.value = String(parsed);
+          syncWaterVolumeUI();
+        }
+      }
       if (mode === 'form') {
         updateFormBarcodeUI();
         syncSubToolBadges();
@@ -946,6 +998,11 @@ export function renderScan(view, ctx) {
       const btn = event.target.closest('[data-cat]');
       if (!btn) return;
       draft.category = btn.dataset.cat;
+      if (draft.category === 'water' && !draft.volumeMl) {
+        draft.volumeMl = parseVolumeMl(draft.name) || DEFAULT_WATER_VOLUME_ML;
+        const volInput = $('#f-volume');
+        if (volInput) volInput.value = String(draft.volumeMl);
+      }
       haptic('select');
       paintCategoryChips();
     });
@@ -953,6 +1010,7 @@ export function renderScan(view, ctx) {
     const qtyInput = $('#f-qty');
     qtyInput.addEventListener('input', (event) => {
       draft.qty = Math.max(1, Number(event.target.value) || 1);
+      syncWaterVolumeUI();
     });
     view.querySelectorAll('[data-f-qty]').forEach((btn) => {
       btn.addEventListener('click', () => {
@@ -961,8 +1019,28 @@ export function renderScan(view, ctx) {
         qtyInput.value = String(next);
         draft.qty = next;
         haptic('select');
+        syncWaterVolumeUI();
       });
     });
+
+    const volInput = $('#f-volume');
+    volInput?.addEventListener('input', () => {
+      const n = Number(volInput.value);
+      volumeTouched = Boolean(String(volInput.value || '').trim());
+      draft.volumeMl = Number.isFinite(n) && n > 0 ? Math.min(50000, Math.round(n)) : null;
+      syncWaterVolumeUI();
+    });
+    $('[data-vol-chips]')?.addEventListener('click', (event) => {
+      const btn = event.target.closest('[data-vol-pick]');
+      if (!btn) return;
+      const ml = Number(btn.dataset.volPick);
+      draft.volumeMl = ml;
+      volumeTouched = true;
+      if (volInput) volInput.value = String(ml);
+      haptic('select');
+      syncWaterVolumeUI();
+    });
+    syncWaterVolumeUI();
 
     const unitInput = $('#f-unit');
     unitInput.addEventListener('input', (event) => {
@@ -1012,29 +1090,15 @@ export function renderScan(view, ctx) {
       return;
     }
 
-    if (getState().settings.autoLookup === false) {
-      lookup = {
-        status: 'miss',
-        note: '我的商品庫尚未綁定此條碼，填寫或掃描品名後儲存即可完成綁定。',
-        source: '',
-      };
-      updateLookupUI();
-      return;
-    }
-
-    lookup = { status: 'loading', note: '', source: '' };
-    updateLookupUI();
-
-    const found = await lookupBarcode(code);
+    const builtin = await lookupBuiltinBarcode(code);
     if (!draft || draft.barcode !== code || !view.isConnected) return;
-
-    if (found) {
-      lookup = { status: 'found', note: '已從 Open Food Facts 帶入名稱，可自行修改', source: 'off' };
-      applyLookup(found);
+    if (builtin) {
+      lookup = { status: 'found', note: '已從內建商品庫帶入名稱，可自行修改', source: 'builtin' };
+      applyLookup(builtin);
     } else {
       lookup = {
         status: 'miss',
-        note: '查不到這組條碼的商品資料，可掃描品名標籤或自行命名，儲存後即綁定此條碼。',
+        note: '內建商品庫尚未收錄此條碼，可拍照辨識品名或自行命名，儲存後即綁定此條碼。',
         source: '',
       };
       updateLookupUI();
@@ -1052,6 +1116,13 @@ export function renderScan(view, ctx) {
         draft.unit = data.unit;
         const unitInput = $('#f-unit');
         if (unitInput) unitInput.value = data.unit;
+      }
+      if (draft.category === 'water' && !volumeTouched) {
+        const parsedVol =
+          data.volumeMl || parseVolumeMl(data.quantity) || parseVolumeMl(data.name) || DEFAULT_WATER_VOLUME_ML;
+        draft.volumeMl = parsedVol;
+        const volInput = $('#f-volume');
+        if (volInput) volInput.value = String(parsedVol);
       }
       const brand = data.brand ? `${data.brand}${data.quantity ? `・${data.quantity}` : ''}` : '';
       if (brand && lookup.status === 'found') {
@@ -1073,10 +1144,27 @@ export function renderScan(view, ctx) {
     updateLookupUI();
   }
 
+  function syncWaterVolumeUI() {
+    const box = $('#f-water-box');
+    const volInput = $('#f-volume');
+    const totalEl = $('#f-water-total');
+    const isWater = draft?.category === 'water';
+    if (box) box.hidden = !isWater;
+    if (!isWater) return;
+    const raw = Number(volInput?.value ?? draft.volumeMl);
+    const ml = Number.isFinite(raw) && raw > 0 ? raw : DEFAULT_WATER_VOLUME_ML;
+    const qty = Math.max(1, Number(draft?.qty) || 1);
+    if (totalEl) totalEl.textContent = `共 ${formatLiters(ml * qty)} 公升`;
+    view.querySelectorAll('[data-vol-pick]').forEach((btn) => {
+      btn.classList.toggle('is-active', Number(btn.dataset.volPick) === Number(volInput?.value));
+    });
+  }
+
   function paintCategoryChips() {
     view.querySelectorAll('[data-cat]').forEach((btn) => {
       btn.classList.toggle('is-active', btn.dataset.cat === draft?.category);
     });
+    syncWaterVolumeUI();
   }
 
   function updateLookupUI() {
@@ -1200,6 +1288,13 @@ export function renderScan(view, ctx) {
     if (draft.category === 'other' && inferred.category !== 'other') {
       draft.category = inferred.category;
       paintCategoryChips();
+    }
+    if (draft.category === 'water' && !volumeTouched) {
+      const parsedVol = parseVolumeMl(name) || draft.volumeMl || DEFAULT_WATER_VOLUME_ML;
+      draft.volumeMl = parsedVol;
+      const volInput = $('#f-volume');
+      if (volInput) volInput.value = String(parsedVol);
+      syncWaterVolumeUI();
     }
     if (draft.unit === '個' && inferred.unit !== '個') {
       draft.unit = inferred.unit;
@@ -1438,6 +1533,10 @@ export function renderScan(view, ctx) {
 
     sparkleBurst(triggerEl);
     draft.name = name;
+    draft.volumeMl =
+      draft.category === 'water'
+        ? draft.volumeMl || parseVolumeMl(name) || DEFAULT_WATER_VOLUME_ML
+        : null;
 
     const expiry = draft.expiry || null;
     let savedMsg = `已加入「${name}」`;
@@ -1461,6 +1560,7 @@ export function renderScan(view, ctx) {
         name,
         category: draft.category,
         unit: draft.unit,
+        volumeMl: draft.volumeMl,
         source: nameOcr.used ? 'ocr' : lookup.source || 'manual',
       });
       if (mode === 'form') {

@@ -11,7 +11,17 @@ import {
   incrementItemQty,
   getKnownLocations,
 } from '../core/store.js';
-import { EXPIRY_KINDS, UNIT_SUGGESTIONS, getCategoryMeta, templateItems } from '../data/presets.js';
+import {
+  EXPIRY_KINDS,
+  UNIT_SUGGESTIONS,
+  DEFAULT_WATER_VOLUME_ML,
+  WATER_VOLUME_PRESETS,
+  parseVolumeMl,
+  formatVolumeMl,
+  formatLiters,
+  getCategoryMeta,
+  templateItems,
+} from '../data/presets.js';
 import { esc, openSheet, toast, confirmDialog, pickFile, sparkleBurst } from '../core/ui.js';
 import { haptic } from '../core/haptics.js';
 import { icon } from '../core/icons.js';
@@ -56,7 +66,8 @@ export function itemRowHTML(item, { showDate = false, showRestock = false } = {}
   const catMeta = getCategoryMeta(cat || item.category);
   const sub = [];
   sub.push(showDate ? (item.expiry ? fmtDate(item.expiry) : '未設期限') : categoryName(item.category));
-  sub.push(`${item.qty} ${item.unit}`);
+  const volTag = item.category === 'water' && item.volumeMl ? ` (${formatVolumeMl(item.volumeMl)})` : '';
+  sub.push(`${item.qty} ${item.unit}${volTag}`);
   if (item.location) sub.push(item.location);
 
   const pill = statusPillHTML(item.expiry);
@@ -96,6 +107,10 @@ export function itemCardHTML(item, { showStepper = false, index = 0, animate = f
   const dateOrPill = pill || `<span class="row-date">${item.expiry ? fmtDate(item.expiry) : '—'}</span>`;
   const urgencyClass = st.key === 'expired' ? ' is-expired' : st.key === 'soon' ? ' is-soon' : '';
 
+  const isWater = item.category === 'water';
+  const waterUnitMl = isWater ? item.volumeMl || parseVolumeMl(item.name) : null;
+  const waterTotalText = waterUnitMl ? `共 ${formatLiters(waterUnitMl * item.qty)}L` : '';
+
   return `
     <article class="item-row item-card bento-tilt${urgencyClass}${animate ? ' stagger-in' : ''}" data-item-id="${esc(item.id)}" style="--i:${index}">
       <div class="item-card-top">
@@ -106,7 +121,11 @@ export function itemCardHTML(item, { showStepper = false, index = 0, animate = f
             <span class="row-sub">
               <span>${esc(categoryName(item.category))}</span>
               <span class="sep">·</span>
-              <span>${esc(item.unit || '個')}</span>
+              ${
+                waterUnitMl
+                  ? `<span>${esc(formatVolumeMl(waterUnitMl))}/${esc(item.unit || '瓶')}</span><span class="sep">·</span><span>${esc(waterTotalText)}</span>`
+                  : `<span>${esc(item.unit || '個')}</span>`
+              }
             </span>
           </span>
         </button>
@@ -233,12 +252,16 @@ export function openRestockSheet(item, { onSaved } = {}) {
 export function openItemEditor(item, { onSaved, onDeleted } = {}) {
   const isNew = !item || !item.id;
   const base = isNew
-    ? { name: '', category: 'other', qty: 1, unit: '個', location: '', expiry: null, expiryKind: '賞味期限', note: '', barcode: '' }
+    ? { name: '', category: 'other', qty: 1, unit: '個', volumeMl: null, location: '', expiry: null, expiryKind: '賞味期限', note: '', barcode: '' }
     : item;
 
   const categories = getState().categories;
   const knownLocations = getKnownLocations();
   let catId = categories.some((c) => c.id === base.category) ? base.category : categories[0].id;
+  const initialVol =
+    catId === 'water'
+      ? base.volumeMl || parseVolumeMl(base.name) || DEFAULT_WATER_VOLUME_ML
+      : base.volumeMl || '';
 
   const catChips = () =>
     categories
@@ -298,6 +321,23 @@ export function openItemEditor(item, { onSaved, onDeleted } = {}) {
           </div>
         </div>
 
+        <div class="water-volume-box" data-water-box${catId === 'water' ? '' : ' hidden'}>
+          <div class="water-volume-head">
+            <span class="field-label">${icon('water')} 單瓶容量（ml / cc）</span>
+            <span class="water-volume-total" data-water-total></span>
+          </div>
+          <div class="water-volume-input-wrap">
+            <input class="input" name="volumeMl" type="number" min="1" max="50000" step="10" inputmode="numeric" placeholder="${DEFAULT_WATER_VOLUME_ML}" value="${esc(initialVol)}">
+            <span class="water-volume-unit">ml / cc</span>
+          </div>
+          <div class="chip-row" data-vol-chips>
+            ${WATER_VOLUME_PRESETS.map(
+              (ml) => `<button type="button" class="chip chip--sm" data-vol-pick="${ml}">${esc(formatVolumeMl(ml))}</button>`
+            ).join('')}
+          </div>
+          <span class="field-hint">1 ml = 1 cc，首頁飲水儲備會依「數量 × 容量」換算總公升數。</span>
+        </div>
+
         <label class="field">
           <span class="field-label">存放位置</span>
           <input class="input" name="location" maxlength="40" value="${esc(base.location)}" placeholder="例如：玄關櫃・下層" list="known-locations-list">
@@ -346,8 +386,24 @@ export function openItemEditor(item, { onSaved, onDeleted } = {}) {
       const nameInput = form.querySelector('[name="name"]');
       const qtyInput = form.querySelector('[name="qty"]');
       const unitInput = form.querySelector('[name="unit"]');
+      const volBox = bodyEl.querySelector('[data-water-box]');
+      const volInput = form.querySelector('[name="volumeMl"]');
+      const volTotal = bodyEl.querySelector('[data-water-total]');
       const expiryInput = form.querySelector('[name="expiry"]');
       const ocrHint = bodyEl.querySelector('[data-editor-ocr-hint]');
+      let volTouched = Boolean(base.volumeMl);
+
+      const syncWaterVolumeUI = () => {
+        const isWater = catId === 'water';
+        if (volBox) volBox.hidden = !isWater;
+        if (!isWater) return;
+        const ml = Number(volInput.value) || DEFAULT_WATER_VOLUME_ML;
+        const qty = Math.max(1, Number(qtyInput.value) || 1);
+        if (volTotal) volTotal.textContent = `共 ${formatLiters(ml * qty)} 公升`;
+        bodyEl.querySelectorAll('[data-vol-pick]').forEach((b) => {
+          b.classList.toggle('is-active', Number(b.dataset.volPick) === Number(volInput.value));
+        });
+      };
 
       bodyEl.querySelector('[data-cats]').addEventListener('click', (event) => {
         const btn = event.target.closest('[data-cat]');
@@ -355,7 +411,24 @@ export function openItemEditor(item, { onSaved, onDeleted } = {}) {
         catId = btn.dataset.cat;
         haptic('select');
         bodyEl.querySelectorAll('[data-cat]').forEach((b) => b.classList.toggle('is-active', b === btn));
+        if (catId === 'water' && !volInput.value) {
+          volInput.value = String(parseVolumeMl(nameInput.value) || DEFAULT_WATER_VOLUME_ML);
+        }
+        syncWaterVolumeUI();
       });
+
+      nameInput.addEventListener('input', () => {
+        nameInput.classList.remove('is-invalid');
+        if (catId === 'water' && !volTouched) {
+          const parsed = parseVolumeMl(nameInput.value);
+          if (parsed) {
+            volInput.value = String(parsed);
+            syncWaterVolumeUI();
+          }
+        }
+      });
+
+      qtyInput.addEventListener('input', syncWaterVolumeUI);
 
       bodyEl.querySelectorAll('[data-ed-qty]').forEach((btn) => {
         btn.addEventListener('click', () => {
@@ -363,8 +436,25 @@ export function openItemEditor(item, { onSaved, onDeleted } = {}) {
           const next = Math.max(1, Math.min(9999, (Number(qtyInput.value) || 1) + delta));
           qtyInput.value = String(next);
           haptic('select');
+          syncWaterVolumeUI();
         });
       });
+
+      volInput?.addEventListener('input', () => {
+        volTouched = Boolean(String(volInput.value || '').trim());
+        syncWaterVolumeUI();
+      });
+
+      bodyEl.querySelector('[data-vol-chips]')?.addEventListener('click', (event) => {
+        const btn = event.target.closest('[data-vol-pick]');
+        if (!btn) return;
+        volInput.value = btn.dataset.volPick;
+        volTouched = true;
+        haptic('select');
+        syncWaterVolumeUI();
+      });
+
+      syncWaterVolumeUI();
 
       bodyEl.querySelector('[data-unit-chips]').addEventListener('click', (event) => {
         const btn = event.target.closest('[data-unit-pick]');
@@ -423,11 +513,19 @@ export function openItemEditor(item, { onSaved, onDeleted } = {}) {
           toast('請先填寫物品名稱', { type: 'warn' });
           return;
         }
+        const rawVol = Number(data.get('volumeMl'));
+        const volumeMl =
+          catId === 'water'
+            ? Number.isFinite(rawVol) && rawVol > 0
+              ? Math.min(50000, Math.round(rawVol))
+              : parseVolumeMl(name) || DEFAULT_WATER_VOLUME_ML
+            : null;
         const payload = {
           name,
           category: catId,
           qty: Number(data.get('qty')) || 1,
           unit: String(data.get('unit') || '個').trim() || '個',
+          volumeMl,
           location: String(data.get('location') || '').trim(),
           expiry: String(data.get('expiry') || '') || null,
           expiryKind: String(data.get('expiryKind') || '賞味期限'),

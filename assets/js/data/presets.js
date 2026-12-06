@@ -47,32 +47,56 @@ export const EXPIRY_KINDS = ['賞味期限', '使用期限', '電池期限', '�
 
 export const UNIT_SUGGESTIONS = ['瓶', '包', '罐', '盒', '個', '組', '份', '顆', '支', '片', '捲', '件', '條'];
 
+/** 飲水單瓶容量預設值與常見規格（ml / cc） */
+export const DEFAULT_WATER_VOLUME_ML = 600;
+export const WATER_VOLUME_PRESETS = [330, 500, 600, 1000, 1500, 2000, 6000];
+
+/** 從品名或規格文字解析單瓶容量（回傳 ml 整數，找不到回傳 null） */
+export function parseVolumeMl(text) {
+  const s = String(text || '');
+  if (!s) return null;
+  const mlMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:ml|mL|ML|cc|c\.c\.|CC|毫升)/i);
+  if (mlMatch) {
+    const val = Math.round(Number(mlMatch[1]));
+    if (Number.isFinite(val) && val >= 50 && val <= 50000) return val;
+  }
+  const lMatch = s.match(/(\d+(?:\.\d+)?)\s*(?:公升|升|l(?![a-z]))/i);
+  if (lMatch) {
+    const val = Math.round(Number(lMatch[1]) * 1000);
+    if (Number.isFinite(val) && val >= 50 && val <= 50000) return val;
+  }
+  return null;
+}
+
+/** 格式化單瓶容量顯示（例如 600ml、1.5L、2L） */
+export function formatVolumeMl(ml) {
+  const n = Math.round(Number(ml) || 0);
+  if (n <= 0) return '';
+  if (n >= 1000) {
+    const liters = Number((n / 1000).toFixed(2));
+    return `${liters}L`;
+  }
+  return `${n}ml`;
+}
+
+/** 格式化總公升數（例如 0、0.6、3.6、9） */
+export function formatLiters(ml) {
+  const n = Math.max(0, Number(ml) || 0);
+  return String(Number((n / 1000).toFixed(2)));
+}
+
 /** 避難包完整度檢查的核心分類 */
 export const ESSENTIAL_IDS = ['water', 'food', 'firstaid', 'light', 'hygiene', 'docs', 'tools'];
 
 export const DEFAULT_SETTINGS = {
   warnSoon: 7,
   warnWatch: 30,
-  autoLookup: true,
   autoCount: true,
   haptics: true,
   theme: 'system',
   householdSize: 1,
   lastTemplateAt: null,
-  /** 報平安簡訊的預設收件人（空陣列＝開啟簡訊後再選） */
-  safeContacts: [],
 };
-
-/** 台灣常用防災緊急電話 */
-export const TAIWAN_EMERGENCY_NUMBERS = [
-  { number: '119', title: '消防・救護', desc: '火警、緊急救護與災難救援', tone: 'danger' },
-  { number: '110', title: '警察報案', desc: '治安事件、交通阻塞或急難協助', tone: 'info' },
-  { number: '1991', title: '報平安留言', desc: '內政部災區親友報平安專線', tone: 'safe' },
-  { number: '112', title: '行動緊急救難', desc: '無網路或無 SIM 卡時優先接通', tone: 'warn' },
-];
-
-/** 集合點上限：分享網址才不會太長，QR Code 也還掃得到 */
-export const MAX_MEETING_POINTS = 4;
 
 export const STORAGE_KEY = 'hinanbukuro.v1';
 
@@ -90,24 +114,13 @@ export function newItem(partial = {}) {
     category: 'other',
     qty: 1,
     unit: '個',
+    volumeMl: null,
     location: '',
     expiry: null,
     expiryKind: '賞味期限',
     note: '',
     createdAt: now,
     updatedAt: now,
-    ...partial,
-  };
-}
-
-export function newMeetingPoint(partial = {}) {
-  return {
-    id: uid('mp'),
-    name: '',
-    address: '',
-    lat: null,
-    lng: null,
-    note: '',
     ...partial,
   };
 }
@@ -119,7 +132,6 @@ export function defaultState() {
     categories: DEFAULT_CATEGORIES.map((c) => ({ ...c })),
     settings: { ...DEFAULT_SETTINGS },
     products: {},
-    meetingPoints: [],
     meta: { createdAt: new Date().toISOString() },
   };
 }
@@ -155,6 +167,7 @@ export function templateItems(householdSize = 1) {
       category,
       qty: scalable ? baseQty * size : baseQty,
       unit,
+      volumeMl: category === 'water' ? DEFAULT_WATER_VOLUME_ML : null,
       note,
       expiryKind: category === 'food' || category === 'water' ? '賞味期限' : '使用期限',
       createdAt: now,

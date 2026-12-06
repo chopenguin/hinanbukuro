@@ -1,6 +1,6 @@
 /* 避難包帖 Service Worker：支援靜態檔案離線開啟，絕不攔截跨網域請求（外部地圖程式庫、圖磚與店家查詢皆不下載快取至本機） */
 
-const CACHE_NAME = 'hinanbukuro-v9';
+const CACHE_NAME = 'hinanbukuro-v11';
 
 const APP_SHELL = [
   './',
@@ -12,6 +12,7 @@ const APP_SHELL = [
   './assets/css/components.css',
   './assets/css/views.css',
   './assets/js/app.js',
+  './assets/data/barcodes.json',
   './assets/js/data/presets.js',
   './assets/js/core/barcode.js',
   './assets/js/core/barcode.worker.js',
@@ -32,10 +33,8 @@ const APP_SHELL = [
   './assets/js/views/home.js',
   './assets/js/views/items.js',
   './assets/js/views/map.js',
-  './assets/js/views/safe.js',
   './assets/js/views/scan.js',
   './assets/js/views/settings.js',
-  './assets/vendor/qrcode.min.js',
   './assets/vendor/zxing.min.js',
 ];
 
@@ -68,7 +67,7 @@ self.addEventListener('fetch', (event) => {
   if (request.method !== 'GET') return;
 
   const url = new URL(request.url);
-  /* 跨網域請求（PaddleOCR 模型、Open Food Facts API）一律直接放行 */
+  /* 跨網域請求（PaddleOCR 模型、地圖圖磚）一律直接放行 */
   if (url.origin !== self.location.origin) return;
 
   if (url.pathname.includes('/assets/vendor/')) {

@@ -3,10 +3,10 @@ import {
   DEFAULT_CATEGORIES,
   DEFAULT_SETTINGS,
   ESSENTIAL_IDS,
-  MAX_MEETING_POINTS,
+  DEFAULT_WATER_VOLUME_ML,
+  parseVolumeMl,
   getCategoryMeta,
   newItem,
-  newMeetingPoint,
   defaultState,
 } from '../data/presets.js';
 import { statusOf, todayISO } from './dates.js';
@@ -23,6 +23,15 @@ function safeParse(raw) {
   }
 }
 
+function normalizeVolumeMl(rawVol, category, name) {
+  if (category !== 'water') return null;
+  const n = Number(rawVol);
+  if (rawVol !== null && rawVol !== undefined && rawVol !== '' && Number.isFinite(n) && n > 0) {
+    return Math.min(50000, Math.max(1, Math.round(n)));
+  }
+  return parseVolumeMl(name);
+}
+
 function normalizeItem(raw) {
   const base = newItem();
   const item = { ...base, ...raw };
@@ -32,6 +41,7 @@ function normalizeItem(raw) {
   item.expiry = /^\d{4}-\d{2}-\d{2}$/.test(item.expiry || '') ? item.expiry : null;
   item.category = String(item.category || 'other');
   item.unit = String(item.unit || '個').trim() || '個';
+  item.volumeMl = normalizeVolumeMl(raw?.volumeMl, item.category, item.name);
   item.location = String(item.location || '').trim();
   item.note = String(item.note || '').trim();
   item.barcode = String(item.barcode || '').trim();
@@ -53,72 +63,9 @@ function normalizeCategory(raw) {
   };
 }
 
-function normalizeMeetingPoint(raw) {
-  if (!raw || typeof raw !== 'object') return null;
-  const name = String(raw.name ?? raw.n ?? '').trim().slice(0, 40);
-  if (!name) return null;
-
-  const latRaw = raw.lat ?? raw.y;
-  const lngRaw = raw.lng ?? raw.x;
-  const lat = Number(latRaw);
-  const lng = Number(lngRaw);
-  const hasCoords =
-    latRaw !== null &&
-    latRaw !== undefined &&
-    latRaw !== '' &&
-    lngRaw !== null &&
-    lngRaw !== undefined &&
-    lngRaw !== '' &&
-    Number.isFinite(lat) &&
-    Number.isFinite(lng) &&
-    Math.abs(lat) <= 90 &&
-    Math.abs(lng) <= 180;
-
-  const base = newMeetingPoint();
-  return {
-    id: typeof raw.id === 'string' && raw.id ? raw.id : base.id,
-    name,
-    address: String(raw.address ?? raw.a ?? '').trim().slice(0, 90),
-    lat: hasCoords ? Math.round(lat * 1e5) / 1e5 : null,
-    lng: hasCoords ? Math.round(lng * 1e5) / 1e5 : null,
-    note: String(raw.note ?? raw.m ?? '').trim().slice(0, 140),
-  };
-}
-
-export function canonicalContact(value) {
-  let digits = String(value ?? '').replace(/[^\d+]/g, '');
-  /* +886 912 345 678 → 0912 345 678，避免同一支手機重複出現 */
-  const twMobile = /^\+?886(9\d{8})$/.exec(digits);
-  if (twMobile) digits = `0${twMobile[1]}`;
-  return digits;
-}
-
-function normalizeContacts(raw) {
-  const list = Array.isArray(raw) ? raw : [];
-  const out = [];
-  const byPhone = new Map();
-
-  for (const entry of list) {
-    const rawPhone = typeof entry === 'string' ? entry : entry?.phone ?? entry?.tel ?? '';
-    const rawName = typeof entry === 'object' && entry ? entry.name ?? entry.label ?? '' : '';
-    const phone = canonicalContact(rawPhone);
-    if (phone.replace(/\D/g, '').length < 4) continue;
-    const name = String(rawName || '').trim().slice(0, 24);
-
-    if (byPhone.has(phone)) {
-      const existing = byPhone.get(phone);
-      if (!existing.name && name) existing.name = name;
-      continue;
-    }
-    const contact = { name, phone };
-    byPhone.set(phone, contact);
-    out.push(contact);
-  }
-  return out.slice(0, 10);
-}
-
 function normalizeSettings(raw) {
   const merged = { ...DEFAULT_SETTINGS, ...(raw || {}) };
+  delete merged.safeContacts;
   const warnSoon = Math.min(90, Math.max(0, Math.round(Number(merged.warnSoon ?? 7) || 0)));
   const warnWatchRaw = Math.min(365, Math.max(1, Math.round(Number(merged.warnWatch ?? 30) || 30)));
   const warnWatch = Math.max(warnSoon, warnWatchRaw);
@@ -129,12 +76,10 @@ function normalizeSettings(raw) {
     ...merged,
     warnSoon,
     warnWatch,
-    autoLookup: merged.autoLookup !== false,
     autoCount: merged.autoCount !== false,
     haptics: merged.haptics !== false,
     theme,
     householdSize,
-    safeContacts: normalizeContacts(merged.safeContacts),
   };
 }
 
@@ -148,9 +93,6 @@ function normalizeState(raw) {
       : DEFAULT_CATEGORIES.map((c) => ({ ...c }));
 
   const items = Array.isArray(raw.items) ? raw.items.map(normalizeItem).filter((i) => i.name) : [];
-  const meetingPoints = Array.isArray(raw.meetingPoints)
-    ? raw.meetingPoints.map(normalizeMeetingPoint).filter(Boolean).slice(0, MAX_MEETING_POINTS)
-    : [];
 
   return {
     version: 1,
@@ -158,7 +100,6 @@ function normalizeState(raw) {
     categories: categories.length ? categories : DEFAULT_CATEGORIES.map((c) => ({ ...c })),
     settings: normalizeSettings(raw.settings),
     products: raw.products && typeof raw.products === 'object' ? raw.products : {},
-    meetingPoints,
     meta: { ...base.meta, ...(raw.meta || {}) },
   };
 }
@@ -287,52 +228,6 @@ export function updateSettings(patch) {
   commit({ type: 'settings', keys: Object.keys(patch || {}) });
 }
 
-/* 集合點（家庭避難約定地點） */
-export function getMeetingPoints() {
-  return state.meetingPoints;
-}
-
-export function saveMeetingPoint(partial) {
-  const point = normalizeMeetingPoint(partial);
-  if (!point) return null;
-
-  const idx = state.meetingPoints.findIndex((p) => p.id === point.id);
-  if (idx >= 0) {
-    state.meetingPoints[idx] = point;
-    commit({ type: 'meeting-point-update', id: point.id });
-    return point;
-  }
-
-  if (state.meetingPoints.length >= MAX_MEETING_POINTS) return null;
-  state.meetingPoints = [...state.meetingPoints, point];
-  commit({ type: 'meeting-point-add', id: point.id });
-  return point;
-}
-
-export function deleteMeetingPoint(id) {
-  const before = state.meetingPoints.length;
-  state.meetingPoints = state.meetingPoints.filter((p) => p.id !== id);
-  if (state.meetingPoints.length !== before) {
-    commit({ type: 'meeting-point-delete', id });
-  }
-}
-
-/** 覆蓋整組集合點（從家人分享的連結匯入） */
-export function replaceMeetingPoints(list) {
-  const next = (Array.isArray(list) ? list : [])
-    .map(normalizeMeetingPoint)
-    .filter(Boolean)
-    .slice(0, MAX_MEETING_POINTS);
-  state.meetingPoints = next;
-  commit({ type: 'meeting-point-import' });
-  return next;
-}
-
-export function setSafeContacts(list) {
-  updateSettings({ safeContacts: normalizeContacts(list) });
-  return state.settings.safeContacts;
-}
-
 /* 分類 */
 export function addCategory(name, { icon, tone } = {}) {
   const clean = String(name || '').trim().slice(0, 12);
@@ -385,10 +280,13 @@ export function categoryName(id) {
 /* 商品條碼快取（我的商品庫） */
 export function rememberProduct(barcode, data) {
   if (!barcode) return;
+  const category = data.category || 'other';
+  const volumeMl = normalizeVolumeMl(data.volumeMl, category, data.name);
   state.products[barcode] = {
     name: data.name || '',
-    category: data.category || 'other',
+    category,
     unit: data.unit || '',
+    ...(volumeMl ? { volumeMl } : {}),
     source: data.source || 'manual',
     savedAt: new Date().toISOString(),
   };
@@ -461,14 +359,10 @@ export function exportData() {
   };
 }
 
-function pointKey(p) {
-  return `${p.name}|${p.lat ?? ''}|${p.lng ?? ''}`;
-}
-
 export function importData(payload, { mode = 'replace' } = {}) {
   const raw = payload?.data && payload?.app ? payload.data : payload;
-  if (!raw || (!Array.isArray(raw.items) && !Array.isArray(raw.meetingPoints))) {
-    throw new Error('檔案格式不正確：找不到避難包物品或集合點資料');
+  if (!raw || !Array.isArray(raw.items)) {
+    throw new Error('檔案格式不正確：找不到避難包物品資料');
   }
   const incoming = normalizeState(raw);
 
@@ -479,27 +373,14 @@ export function importData(payload, { mode = 'replace' } = {}) {
     const catIds = new Set(state.categories.map((c) => c.id));
     const cats = [...state.categories, ...incoming.categories.filter((c) => !catIds.has(c.id))];
 
-    const existingPoints = new Set(state.meetingPoints.map(pointKey));
-    const mergedPoints = [
-      ...state.meetingPoints,
-      ...incoming.meetingPoints.filter((p) => !existingPoints.has(pointKey(p))),
-    ].slice(0, MAX_MEETING_POINTS);
-
-    const mergedContacts = normalizeContacts([
-      ...(state.settings.safeContacts || []),
-      ...(incoming.settings.safeContacts || []),
-    ]);
-
     state = {
       ...state,
       items: mergedItems,
       categories: cats,
-      meetingPoints: mergedPoints,
       products: { ...incoming.products, ...state.products },
       settings: normalizeSettings({
         ...state.settings,
         ...incoming.settings,
-        safeContacts: mergedContacts,
       }),
     };
   } else {
@@ -536,6 +417,10 @@ export function stats() {
     none: 0,
     qty: 0,
     waterQty: 0,
+    waterValidQty: 0,
+    waterExpiredQty: 0,
+    waterMl: 0,
+    waterLiters: 0,
     foodQty: 0,
   };
   const byCategory = {};
@@ -544,11 +429,21 @@ export function stats() {
     const st = statusOf(item.expiry, { warnSoon, warnWatch });
     out.total += 1;
     out.qty += item.qty;
-    if (item.category === 'water') out.waterQty += item.qty;
+    if (item.category === 'water') {
+      out.waterQty += item.qty;
+      if (st.key === 'expired') {
+        out.waterExpiredQty += item.qty;
+      } else {
+        const unitMl = item.volumeMl || parseVolumeMl(item.name) || DEFAULT_WATER_VOLUME_ML;
+        out.waterValidQty += item.qty;
+        out.waterMl += item.qty * unitMl;
+      }
+    }
     if (item.category === 'food') out.foodQty += item.qty;
     out[st.key] = (out[st.key] || 0) + 1;
     byCategory[item.category] = (byCategory[item.category] || 0) + 1;
   }
+  out.waterLiters = Number((out.waterMl / 1000).toFixed(2));
 
   const essential = ESSENTIAL_IDS.map((id) => {
     const cat = getCategory(id);

@@ -952,6 +952,80 @@ input[type="search"]::-webkit-search-cancel-button {
   margin-top: 0;
 }
 
+/* 飲水專屬容量欄位 */
+.water-volume-box {
+  margin-top: 14px;
+  padding: 13px 14px;
+  border-radius: 14px;
+  background: var(--info-soft);
+  border: 1px solid rgba(22, 138, 224, 0.22);
+}
+
+.water-volume-head {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  margin-bottom: 8px;
+}
+
+.water-volume-head .field-label {
+  display: inline-flex;
+  align-items: center;
+  gap: 5px;
+  margin-bottom: 0;
+  color: var(--info);
+}
+
+.water-volume-head .field-label .ico {
+  width: 14px;
+  height: 14px;
+}
+
+.water-volume-total {
+  padding: 2px 9px;
+  border-radius: 999px;
+  background: var(--bg-elev);
+  color: var(--info);
+  font-family: var(--font-mono);
+  font-size: 11.5px;
+  font-weight: 800;
+  border: 1px solid rgba(22, 138, 224, 0.22);
+}
+
+.water-volume-input-wrap {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+}
+
+.water-volume-input-wrap .input {
+  flex: 1;
+  background: var(--bg-elev);
+}
+
+.water-volume-unit {
+  flex: none;
+  font-family: var(--font-mono);
+  font-size: 12.5px;
+  font-weight: 700;
+  color: var(--ink-2);
+}
+
+.water-volume-box .chip-row {
+  margin-top: 9px;
+}
+
+.water-volume-box .chip {
+  background: var(--bg-elev);
+}
+
+.water-volume-box .chip.is-active {
+  background: var(--info);
+  color: #ffffff;
+  border-color: transparent;
+}
+
 .is-invalid {
   border-color: var(--danger) !important;
   box-shadow: 0 0 0 3px var(--danger-soft) !important;

@@ -183,7 +183,7 @@ export function renderSettings(view) {
   };
 
   const syncSettingsControls = () => {
-    const { warnSoon, warnWatch, autoLookup, autoCount, haptics, theme = 'system', householdSize = 1 } =
+    const { warnSoon, warnWatch, autoCount, haptics, theme = 'system', householdSize = 1 } =
       getState().settings;
 
     const soonEl = view.querySelector('#warn-soon');
@@ -208,7 +208,7 @@ export function renderSettings(view) {
       btn.setAttribute('aria-pressed', String(active));
     });
 
-    const switches = { autoLookup: autoLookup !== false, autoCount: autoCount !== false, haptics: haptics !== false };
+    const switches = { autoCount: autoCount !== false, haptics: haptics !== false };
     Object.entries(switches).forEach(([key, on]) => {
       const sw = view.querySelector(`[data-switch="${key}"]`);
       if (sw) sw.setAttribute('aria-checked', on ? 'true' : 'false');
@@ -220,7 +220,6 @@ export function renderSettings(view) {
     const {
       warnSoon,
       warnWatch,
-      autoLookup,
       autoCount,
       haptics,
       theme = 'system',
@@ -325,12 +324,6 @@ export function renderSettings(view) {
             </div>
             <div class="group">
               ${switchRow({
-                key: 'autoLookup',
-                title: '自動查詢商品名稱',
-                sub: '用 Open Food Facts 帶入名稱；關閉後僅查我的商品庫',
-                on: autoLookup !== false,
-              })}
-              ${switchRow({
                 key: 'autoCount',
                 title: '掃到已建檔商品自動 +1',
                 sub: '同條碼未過期時直接增加數量；關閉則每次開建檔表單',
@@ -373,7 +366,7 @@ export function renderSettings(view) {
             iconName: 'upload',
             tone: 'green',
             title: '匯入備份',
-            sub: '可選擇合併或覆蓋物品與集合點',
+            sub: '可選擇合併或覆蓋目前避難包資料',
           })}
           ${actionRow({
             action: 'export-ics',
@@ -394,7 +387,7 @@ export function renderSettings(view) {
             iconName: 'trash',
             tone: 'red',
             title: '清除全部資料',
-            sub: '物品與集合點會移除，分類與設定保留',
+            sub: '所有物品會移除，分類與設定保留',
           })}
         </div>
       </section>
@@ -434,7 +427,7 @@ export function renderSettings(view) {
             }
           </div>
           <div class="about">
-            <p><strong>避難包帖</strong>是一個零後端、資料完全留在裝置上的防災管理工具。可透過條碼 Web Worker 或繁體中文離線 OCR 快速建檔，並在緊急時離線計算集合點距離與方位。</p>
+            <p><strong>避難包帖</strong>是一個零後端、資料完全留在裝置上的防災管理工具。可透過條碼掃描或手動建檔管理避難包物資與有效期限，並搭配補給地圖快速尋找附近防災物資店家。</p>
             <p class="faint">照片僅用於當次瀏覽器端辨識，絕不上傳伺服器。</p>
           </div>
         </div>
@@ -582,7 +575,7 @@ export function renderSettings(view) {
     view.querySelector('[data-clear]')?.addEventListener('click', async () => {
       const ok = await confirmDialog({
         title: '清除全部資料',
-        message: '所有物品與集合點都會被移除，分類與設定會保留。此動作無法復原，建議先匯出備份。',
+        message: '所有物品都會被移除，分類與設定會保留。此動作無法復原，建議先匯出備份。',
         confirmLabel: '確定清除',
         tone: 'danger',
       });
@@ -627,9 +620,8 @@ export function renderSettings(view) {
 
     const raw = payload?.data && payload?.app ? payload.data : payload;
     const itemCount = Array.isArray(raw?.items) ? raw.items.length : 0;
-    const mpCount = Array.isArray(raw?.meetingPoints) ? raw.meetingPoints.length : 0;
-    if (!raw || (!Array.isArray(raw.items) && !Array.isArray(raw.meetingPoints))) {
-      toast('檔案裡找不到避難包物品或集合點資料', { type: 'warn' });
+    if (!raw || !Array.isArray(raw.items)) {
+      toast('檔案裡找不到避難包物品資料', { type: 'warn' });
       return;
     }
 
@@ -637,12 +629,12 @@ export function renderSettings(view) {
       title: '匯入備份',
       body: `
         <p class="editor-lead">
-          檔案裡有 <strong>${itemCount}</strong> 件物品、<strong>${mpCount}</strong> 個集合點。
+          檔案裡有 <strong>${itemCount}</strong> 件物品。
           要保留目前資料並合併，或以備份檔完全覆蓋？
         </p>
         <div class="notice">
           <span class="notice-mark">${icon('info')}</span>
-          <span>「合併」會保留現有物品與集合點並補入新項目；「覆蓋」會清空目前清單與集合點。</span>
+          <span>「合併」會保留現有物品並補入新項目；「覆蓋」會清空目前清單。</span>
         </div>
       `,
       foot: `

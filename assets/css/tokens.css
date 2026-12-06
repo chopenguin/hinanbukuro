@@ -21,21 +21,22 @@
   --bosai-yellow-soft: rgba(246, 195, 22, 0.22);
   --bosai-yellow-ink: #171408;
 
-  /* 高對比英雄卡色票 */
-  --console-bg: #14161a;
-  --console-bg-2: #1c2026;
-  --console-ink: #f7f4ec;
-  --console-ink-2: rgba(247, 244, 236, 0.74);
-  --console-ink-3: rgba(247, 244, 236, 0.48);
-  --console-border: rgba(255, 255, 255, 0.12);
-  --console-surface: rgba(255, 255, 255, 0.07);
-
-  --beacon-bg: #0c241c;
-  --beacon-bg-2: #13362a;
-  --beacon-ink: #f3fbf7;
-  --beacon-ink-2: rgba(243, 251, 247, 0.78);
-  --beacon-border: rgba(255, 255, 255, 0.14);
-  --beacon-surface: rgba(255, 255, 255, 0.09);
+  /* 主視覺英雄卡色票（淺色：暖白精工卡；深色：曜石主控面板） */
+  --console-bg: #ffffff;
+  --console-bg-2: #faf6ee;
+  --console-ink: #161514;
+  --console-ink-2: #524d47;
+  --console-ink-3: #7f786e;
+  --console-border: rgba(22, 21, 20, 0.1);
+  --console-surface: rgba(22, 21, 20, 0.045);
+  --console-surface-hover: rgba(22, 21, 20, 0.09);
+  --console-stage-bg: rgba(22, 21, 20, 0.038);
+  --console-stage-border: rgba(22, 21, 20, 0.09);
+  --console-stage-badge: #8c6600;
+  --console-dial-tick: rgba(22, 21, 20, 0.16);
+  --console-dial-track: rgba(22, 21, 20, 0.09);
+  --console-dial-dot: #ffffff;
+  --console-callout-dot: rgba(22, 21, 20, 0.24);
 
   /* 文字色階 */
   --ink: #161514;
@@ -96,7 +97,7 @@
   /* 陰影與高光 */
   --shadow-card: 0 1px 2px rgba(22, 21, 20, 0.04), 0 8px 24px -10px rgba(22, 21, 20, 0.09);
   --shadow-card-hover: 0 6px 14px rgba(22, 21, 20, 0.07), 0 18px 34px -12px rgba(22, 21, 20, 0.15);
-  --shadow-console: 0 18px 44px -14px rgba(14, 16, 20, 0.36), inset 0 1px 0 rgba(255, 255, 255, 0.12);
+  --shadow-console: 0 2px 6px rgba(22, 21, 20, 0.05), 0 14px 32px -12px rgba(22, 21, 20, 0.14);
   --shadow-dock: 0 14px 36px -8px rgba(22, 21, 20, 0.24), 0 0 0 1px rgba(22, 21, 20, 0.09);
   --shadow-sheet: 0 -12px 40px rgba(22, 21, 20, 0.22);
 
@@ -148,13 +149,14 @@
     --console-ink-3: rgba(247, 244, 236, 0.46);
     --console-border: rgba(255, 255, 255, 0.12);
     --console-surface: rgba(255, 255, 255, 0.07);
-
-    --beacon-bg: #0b221a;
-    --beacon-bg-2: #123428;
-    --beacon-ink: #eefaf4;
-    --beacon-ink-2: rgba(238, 250, 244, 0.78);
-    --beacon-border: rgba(47, 208, 152, 0.22);
-    --beacon-surface: rgba(255, 255, 255, 0.075);
+    --console-surface-hover: rgba(255, 255, 255, 0.14);
+    --console-stage-bg: rgba(255, 255, 255, 0.04);
+    --console-stage-border: rgba(255, 255, 255, 0.09);
+    --console-stage-badge: var(--bosai-yellow);
+    --console-dial-tick: rgba(255, 255, 255, 0.18);
+    --console-dial-track: rgba(255, 255, 255, 0.1);
+    --console-dial-dot: #ffffff;
+    --console-callout-dot: rgba(255, 255, 255, 0.35);
 
     --ink: #f4f2ec;
     --ink-2: #b4afa6;
@@ -237,13 +239,14 @@
   --console-ink-3: rgba(247, 244, 236, 0.46);
   --console-border: rgba(255, 255, 255, 0.12);
   --console-surface: rgba(255, 255, 255, 0.07);
-
-  --beacon-bg: #0b221a;
-  --beacon-bg-2: #123428;
-  --beacon-ink: #eefaf4;
-  --beacon-ink-2: rgba(238, 250, 244, 0.78);
-  --beacon-border: rgba(47, 208, 152, 0.22);
-  --beacon-surface: rgba(255, 255, 255, 0.075);
+  --console-surface-hover: rgba(255, 255, 255, 0.14);
+  --console-stage-bg: rgba(255, 255, 255, 0.04);
+  --console-stage-border: rgba(255, 255, 255, 0.09);
+  --console-stage-badge: var(--bosai-yellow);
+  --console-dial-tick: rgba(255, 255, 255, 0.18);
+  --console-dial-track: rgba(255, 255, 255, 0.1);
+  --console-dial-dot: #ffffff;
+  --console-callout-dot: rgba(255, 255, 255, 0.35);
 
   --ink: #f4f2ec;
   --ink-2: #b4afa6;
