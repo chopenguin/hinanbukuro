@@ -14,13 +14,16 @@
 import { findDates, pickExpiry } from './dates.js';
 
 const SDK_URL = 'https://esm.sh/@paddleocr/paddleocr-js@0.4.2';
+const MODEL_CACHE_NAME = 'hinanbukuro-ocr-models-v1';
 const MODEL_TOTAL_BYTES = 30 * 1024 * 1024;
+const IS_MOBILE =
+  typeof navigator !== 'undefined' && /iPhone|iPad|iPod|Android|Mobile/i.test(navigator.userAgent || '');
 
 /** rec 分數低於這個值就不當作「可信」日期，只列出來讓使用者挑 */
 const TRUST_SCORE = 0.78;
 
 const NAME_DET_PARAMS = {
-  textDetLimitSideLen: 1440,
+  textDetLimitSideLen: IS_MOBILE ? 1088 : 1280,
   textDetLimitType: 'max',
   textDetThresh: 0.22,
   textDetBoxThresh: 0.42,
@@ -83,28 +86,78 @@ function reportModelProgress() {
   notifyInit({ status: ratio >= 1 ? 'init' : 'models', progress: ratio, received, total: expected });
 }
 
+function isCacheableModelUrl(url) {
+  return /\.(?:onnx|txt|json|wasm|bin|ort)(?:\?|$)/i.test(url) || /huggingface|jsdelivr|unpkg|esm\.sh|paddle/i.test(url);
+}
+
+async function openModelCache() {
+  if (typeof caches === 'undefined') return null;
+  try {
+    return await caches.open(MODEL_CACHE_NAME);
+  } catch {
+    return null;
+  }
+}
+
 /**
- * 包住 fetch，邊下載邊回報進度。
+ * 包住 fetch：優先讀取本機 Cache Storage 永久快取（免重複下載 30MB 模型），
+ * 沒命中才走網路並邊下載邊回報進度，下載成功後自動寫入本機快取。
  */
 async function trackedFetch(input, init) {
+  const key = typeof input === 'string' ? input : input?.url || String(input);
+  const method = (init?.method || (typeof input === 'object' && input?.method) || 'GET').toUpperCase();
+  const canCache = method === 'GET' && isCacheableModelUrl(key);
+
+  if (canCache) {
+    const cache = await openModelCache();
+    if (cache) {
+      try {
+        const cached = await cache.match(key);
+        if (cached && cached.ok) {
+          notifyInit({ status: 'cached', progress: 1 });
+          return cached;
+        }
+      } catch {
+        /* 讀取快取失敗則走網路 */
+      }
+    }
+  }
+
   const response = await fetch(input, init);
   if (!response.ok || !response.body) return response;
 
   const length = Number(response.headers.get('content-length')) || 0;
-  const key = typeof input === 'string' ? input : input?.url || String(input);
   const entry = { received: 0, total: length || MODEL_TOTAL_BYTES / 2 };
   downloads.set(key, entry);
   reportModelProgress();
 
   const reader = response.body.getReader();
+  const chunks = canCache ? [] : null;
   const stream = new ReadableStream({
     async pull(controller) {
       try {
         const { done, value } = await reader.read();
         if (done) {
           controller.close();
+          if (canCache && chunks) {
+            const totalLen = chunks.reduce((s, c) => s + c.byteLength, 0);
+            const merged = new Uint8Array(totalLen);
+            let offset = 0;
+            for (const c of chunks) {
+              merged.set(c, offset);
+              offset += c.byteLength;
+            }
+            const cacheHeaders = new Headers();
+            const ct = response.headers.get('content-type');
+            if (ct) cacheHeaders.set('content-type', ct);
+            cacheHeaders.set('content-length', String(totalLen));
+            openModelCache().then((cache) => {
+              cache?.put(key, new Response(merged, { status: 200, headers: cacheHeaders })).catch(() => {});
+            });
+          }
           return;
         }
+        if (chunks) chunks.push(value.slice());
         entry.received += value.byteLength;
         reportModelProgress();
         controller.enqueue(value);
@@ -129,7 +182,8 @@ async function trackedFetch(input, init) {
 
 /**
  * 單一 OCR 實例，重複使用。
- * `backend: 'auto'` 會先試 WebGPU，不支援或初始化失敗時 SDK 會退回 WASM。
+ * 行動裝置預設使用 WASM SIMD（避免部分手機瀏覽器 WebGPU 造成記憶體崩潰整頁重載），
+ * 桌面裝置維持 auto（優先 WebGPU）。
  */
 function getOcr(onProgress) {
   if (onProgress) initSubscribers.add(onProgress);
@@ -148,11 +202,11 @@ function getOcr(onProgress) {
       return PaddleOCR.create({
         lang: 'chinese_cht',
         ocrVersion: 'PP-OCRv6',
-        textRecognitionBatchSize: 8,
+        textRecognitionBatchSize: IS_MOBILE ? 4 : 8,
         textDetThresh: 0.22,
         textDetBoxThresh: 0.42,
         textDetUnclipRatio: 1.7,
-        ortOptions: { backend: 'auto', numThreads: 1, simd: true },
+        ortOptions: { backend: IS_MOBILE ? 'wasm' : 'auto', numThreads: 1, simd: true },
         fetch: trackedFetch,
       });
     })
@@ -629,24 +683,38 @@ function orientationStats(lines) {
   };
 }
 
+function releaseCanvas(canvas) {
+  if (!canvas || typeof HTMLCanvasElement === 'undefined' || !(canvas instanceof HTMLCanvasElement)) return;
+  try {
+    canvas.width = 0;
+    canvas.height = 0;
+  } catch {
+    /* noop */
+  }
+}
+
 async function analyzeOrientation(canvas, angle, onProgress, { detParams, columnGapRatio = 0, minScore = 0.25 } = {}) {
   const input = angle ? rotateCanvas(canvas, angle) : canvas;
-  const items = await recognizeItems(input, onProgress, detParams);
-  const lines = groupLines(items, { minScore, columnGapRatio });
-  const boxes = (items || [])
-    .filter((item) => item && Array.isArray(item.poly) && item.poly.length)
-    .map((item) => bboxOf(item.poly));
-  const tallRatio = boxes.length
-    ? boxes.filter((box) => box.h > box.w * 1.15).length / boxes.length
-    : 0;
-  return {
-    angle,
-    items,
-    lines,
-    text: lines.map((line) => line.text).join('\n'),
-    tallRatio,
-    ...orientationStats(lines),
-  };
+  try {
+    const items = await recognizeItems(input, onProgress, detParams);
+    const lines = groupLines(items, { minScore, columnGapRatio });
+    const boxes = (items || [])
+      .filter((item) => item && Array.isArray(item.poly) && item.poly.length)
+      .map((item) => bboxOf(item.poly));
+    const tallRatio = boxes.length
+      ? boxes.filter((box) => box.h > box.w * 1.15).length / boxes.length
+      : 0;
+    return {
+      angle,
+      items,
+      lines,
+      text: lines.map((line) => line.text).join('\n'),
+      tallRatio,
+      ...orientationStats(lines),
+    };
+  } finally {
+    if (angle && input !== canvas) releaseCanvas(input);
+  }
 }
 
 function looksRotated(result, { hasKey = false } = {}) {
@@ -1190,21 +1258,43 @@ function extractProductNames(lines) {
 
 /**
  * 從照片裡挑出最像「品名」的幾個候選。
+ * @param {object} [opts]
+ * @param {Function} [opts.onProgress]
+ * @param {boolean} [opts.skipRotation] 內建橫向取景框已對準水平品名時可跳過 90/-90/180 旋轉重跑，大幅提速省記憶體
  */
-export async function recognizeProductName(input, { onProgress } = {}) {
+export async function recognizeProductName(input, { onProgress, skipRotation = false } = {}) {
   onProgress?.({ status: 'preparing', progress: 0 });
-  const canvas = await prepareImage(input, { maxSide: 1440 });
-  const result = await pickOrientation(
-    canvas,
-    (item) => item.lines.some((line) => NAME_LABEL_RE.test(normalizeTraditional(line.text))),
-    onProgress,
-    { detParams: NAME_DET_PARAMS, columnGapRatio: 2.2, minScore: 0.35 }
-  );
-  return {
-    text: result.text,
-    rotation: result.angle,
-    candidates: extractProductNames(result.lines),
-  };
+  const canvas = await prepareImage(input, { maxSide: IS_MOBILE ? 1088 : 1280 });
+  try {
+    const analyzeOpts = { detParams: NAME_DET_PARAMS, columnGapRatio: 2.2, minScore: 0.35 };
+    const result = skipRotation
+      ? await analyzeOrientation(canvas, 0, onProgress, analyzeOpts)
+      : await pickOrientation(
+          canvas,
+          (item) => item.lines.some((line) => NAME_LABEL_RE.test(normalizeTraditional(line.text))),
+          onProgress,
+          analyzeOpts
+        );
+    const candidates = extractProductNames(result.lines);
+    if (skipRotation && result.lines.length >= 2 && result.lines.length <= 3) {
+      const joined = cleanProductName(
+        result.lines
+          .map((l) => normalizeTraditional(l.text))
+          .filter((t) => !NAME_LABEL_RE.test(t) && !isNoiseLine(t))
+          .join(' ')
+      );
+      if (joined && isPlausibleName(joined) && !candidates.some((c) => c.name === joined)) {
+        candidates.unshift({ name: joined, score: 999 });
+      }
+    }
+    return {
+      text: result.text,
+      rotation: result.angle,
+      candidates: candidates.slice(0, 5),
+    };
+  } finally {
+    if (canvas !== input) releaseCanvas(canvas);
+  }
 }
 
 /**
@@ -1212,33 +1302,44 @@ export async function recognizeProductName(input, { onProgress } = {}) {
  */
 export async function recognizeLabel(input, { onProgress } = {}) {
   onProgress?.({ status: 'preparing', progress: 0 });
-  const canvas = await prepareImage(input, { maxSide: 1440 });
-  const result = await pickOrientation(
-    canvas,
-    (item) =>
-      item.lines.some((line) => NAME_LABEL_RE.test(normalizeTraditional(line.text))) ||
-      findDates(item.text).length > 0,
-    onProgress,
-    { detParams: NAME_DET_PARAMS, columnGapRatio: 2.2, minScore: 0.3 }
-  );
+  const canvas = await prepareImage(input, { maxSide: IS_MOBILE ? 1152 : 1440 });
+  try {
+    const result = await pickOrientation(
+      canvas,
+      (item) =>
+        item.lines.some((line) => NAME_LABEL_RE.test(normalizeTraditional(line.text))) ||
+        findDates(item.text).length > 0,
+      onProgress,
+      { detParams: NAME_DET_PARAMS, columnGapRatio: 2.2, minScore: 0.3 }
+    );
 
-  const nameCandidates = extractProductNames(result.lines);
-  let dateCandidates = extractDateCandidates(result);
+    const nameCandidates = extractProductNames(result.lines);
+    let dateCandidates = extractDateCandidates(result);
 
-  if (!dateCandidates.some(isStrongExpiryCandidate)) {
-    onProgress?.({ status: 'enhancing', progress: 0 });
-    const small = scaleCanvas(canvas, 960);
-    const enhanced = enhanceDotConnect(rotateCanvas(small, result.angle));
-    const enhRes = await analyzeOrientation(enhanced, 0, onProgress, { detParams: ENHANCED_DET_PARAMS });
-    dateCandidates = combineCandidateLists([dateCandidates, extractDateCandidates(enhRes)]);
+    if (!dateCandidates.some(isStrongExpiryCandidate)) {
+      onProgress?.({ status: 'enhancing', progress: 0 });
+      const small = scaleCanvas(canvas, 960);
+      const rotated = result.angle ? rotateCanvas(small, result.angle) : small;
+      const enhanced = enhanceDotConnect(rotated);
+      try {
+        const enhRes = await analyzeOrientation(enhanced, 0, onProgress, { detParams: ENHANCED_DET_PARAMS });
+        dateCandidates = combineCandidateLists([dateCandidates, extractDateCandidates(enhRes)]);
+      } finally {
+        releaseCanvas(enhanced);
+        if (rotated !== small) releaseCanvas(rotated);
+        if (small !== canvas) releaseCanvas(small);
+      }
+    }
+
+    return {
+      text: result.text,
+      rotation: result.angle,
+      nameCandidates,
+      dateCandidates,
+    };
+  } finally {
+    if (canvas !== input) releaseCanvas(canvas);
   }
-
-  return {
-    text: result.text,
-    rotation: result.angle,
-    nameCandidates,
-    dateCandidates,
-  };
 }
 
 /* ---------------------------------------------------------------- 對外狀態 */
@@ -1260,6 +1361,8 @@ export function ocrStatusText(msg) {
   switch (msg.status) {
     case 'sdk':
       return '載入 OCR 元件…';
+    case 'cached':
+      return '從本機快取秒讀模型…';
     case 'models': {
       const pct = Math.round((msg.progress || 0) * 100);
       return pct > 0

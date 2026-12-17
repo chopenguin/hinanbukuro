@@ -284,13 +284,18 @@ export async function lookupBuiltinBarcode(barcode) {
   const inferred = inferItemMeta(name);
   const overrideCat = Array.isArray(entry) ? entry[1] : entry?.category;
   const overrideUnit = Array.isArray(entry) ? entry[2] : entry?.unit;
+  const rawVol = Array.isArray(entry) ? entry[3] : entry?.volumeMl;
+  const parsedVol = Math.round(Number(rawVol));
+  const volumeMl = Number.isFinite(parsedVol) && parsedVol > 0 && parsedVol <= 50000 ? parsedVol : null;
+  const category = overrideCat || (volumeMl ? 'water' : inferred.category);
 
   return {
     name,
     brand: '',
     quantity: '',
-    category: overrideCat || inferred.category,
+    category,
     unit: overrideUnit || inferred.unit,
+    ...(category === 'water' && volumeMl ? { volumeMl } : {}),
     source: 'builtin',
   };
 }

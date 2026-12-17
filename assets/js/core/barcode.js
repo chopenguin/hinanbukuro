@@ -85,18 +85,28 @@ function friendlyCameraError(err) {
   return '無法啟動相機：' + (err?.message || '未知錯誤');
 }
 
-/** 依序嘗試幾組約束，愈前面愈好（連續對焦最關鍵） */
-async function openCameraStream() {
-  const attempts = [
-    { audio: false, video: { ...BASE_VIDEO, advanced: [{ focusMode: 'continuous' }] } },
-    { audio: false, video: { ...BASE_VIDEO } },
-    {
-      audio: false,
-      video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
-    },
-    { audio: false, video: { facingMode: { ideal: 'environment' } } },
-    { audio: false, video: true },
-  ];
+/** 依序嘗試幾組約束，愈前面愈好（連續對焦最關鍵）；可指定 deviceId 切換不同後鏡頭 */
+async function openCameraStream(deviceId = '') {
+  const baseVideo = deviceId
+    ? { deviceId: { exact: deviceId }, width: { ideal: 1920 }, height: { ideal: 1080 } }
+    : { ...BASE_VIDEO };
+
+  const attempts = deviceId
+    ? [
+        { audio: false, video: { ...baseVideo, advanced: [{ focusMode: 'continuous' }] } },
+        { audio: false, video: baseVideo },
+        { audio: false, video: { deviceId: { exact: deviceId } } },
+      ]
+    : [
+        { audio: false, video: { ...BASE_VIDEO, advanced: [{ focusMode: 'continuous' }] } },
+        { audio: false, video: { ...BASE_VIDEO } },
+        {
+          audio: false,
+          video: { facingMode: { ideal: 'environment' }, width: { ideal: 1280 }, height: { ideal: 720 } },
+        },
+        { audio: false, video: { facingMode: { ideal: 'environment' } } },
+        { audio: false, video: true },
+      ];
 
   let lastError = null;
   for (const constraints of attempts) {
@@ -145,21 +155,214 @@ export class BarcodeScanner {
     this.stream = null;
     this.mode = null;
     this.nativeAvailable = false;
+    this.decodingPaused = false;
     this.frameNo = 0;
+    this.zoom = 1;
+    this.digitalZoom = 1;
+    this.nativeZoomRange = null;
+    this.backCameras = [];
+    this.currentDeviceId = '';
   }
 
   isRunning() {
     return this.running && !this.stopped;
   }
 
+  isDecodingPaused() {
+    return this.decodingPaused;
+  }
+
+  /** 暫停條碼解碼（保持相機串流與畫面持續開啟，切換到拍品名時零黑屏、免重開鏡頭） */
+  pauseDecoding() {
+    if (!this.isRunning()) return;
+    this.decodingPaused = true;
+    this.#clearTimers();
+  }
+
+  /** 恢復條碼解碼（從拍品名或確認卡切回掃條碼時 0ms 恢復掃描） */
+  resumeDecoding() {
+    if (!this.isRunning()) return;
+    this.decodingPaused = false;
+    this.lastCode = '';
+    this.lastAt = 0;
+    this.#clearTimers();
+    if (this.mode === 'native' && this.detector) {
+      this.timer = window.setInterval(() => this.#nativeTick(), NATIVE_INTERVAL);
+    } else if (this.mode === 'zxing') {
+      this.#scheduleZXing(30);
+    }
+  }
+
+  /**
+   * 從目前開啟中的相機畫面精準擷取中央框選區（考慮 object-fit: cover 與 digitalZoom），
+   * 回傳適合送進 OCR 的 canvas（呼叫端用完應 release width=height=0）。
+   */
+  captureCenteredRegion(stageEl, { boxW = 0.94, boxH = 0.44, maxSide = 1088 } = {}) {
+    const v = this.video;
+    if (!v || !v.videoWidth || !v.videoHeight) return null;
+    const vw = v.videoWidth;
+    const vh = v.videoHeight;
+    const cw = stageEl?.clientWidth || vw;
+    const ch = stageEl?.clientHeight || vh;
+    const dz = Math.max(1, this.digitalZoom || 1);
+
+    const coverScale = Math.max(cw / vw, ch / vh);
+    const totalScale = coverScale * dz;
+    const visW = cw / totalScale;
+    const visH = ch / totalScale;
+
+    const sw = Math.max(60, Math.min(vw, Math.round(visW * boxW)));
+    const sh = Math.max(40, Math.min(vh, Math.round(visH * boxH)));
+    const sx = Math.max(0, Math.round((vw - sw) / 2));
+    const sy = Math.max(0, Math.round((vh - sh) / 2));
+
+    const outScale = Math.min(1, maxSide / Math.max(sw, sh));
+    const dw = Math.max(60, Math.round(sw * outScale));
+    const dh = Math.max(40, Math.round(sh * outScale));
+
+    const canvas = document.createElement('canvas');
+    canvas.width = dw;
+    canvas.height = dh;
+    const ctx = canvas.getContext('2d', { willReadFrequently: true });
+    ctx.drawImage(v, sx, sy, sw, sh, 0, 0, dw, dh);
+    return canvas;
+  }
+
   getMode() {
     return this.mode;
   }
 
-  async start() {
+  getZoom() {
+    return this.zoom;
+  }
+
+  hasMultipleBackCameras() {
+    return this.backCameras.length > 1;
+  }
+
+  async #inspectTrackCapabilities() {
+    this.nativeZoomRange = null;
+    try {
+      const track = this.stream?.getVideoTracks?.()[0];
+      const settings = track?.getSettings?.() || {};
+      if (settings.deviceId) this.currentDeviceId = settings.deviceId;
+      const caps = track?.getCapabilities?.();
+      if (caps?.zoom && typeof caps.zoom.min === 'number' && typeof caps.zoom.max === 'number' && caps.zoom.max > caps.zoom.min) {
+        this.nativeZoomRange = {
+          min: caps.zoom.min,
+          max: caps.zoom.max,
+          step: caps.zoom.step || 0.1,
+        };
+      }
+    } catch {
+      /* noop */
+    }
+
+    try {
+      if (navigator.mediaDevices?.enumerateDevices) {
+        const devices = await navigator.mediaDevices.enumerateDevices();
+        const videos = devices.filter((d) => d.kind === 'videoinput');
+        const backs = videos.filter((d) => !/front|user|前|facetime/i.test(d.label || ''));
+        this.backCameras = backs.length >= 2 ? backs : [];
+      }
+    } catch {
+      this.backCameras = [];
+    }
+  }
+
+  /**
+   * 設定相機放大倍率（1× ~ 3×）：
+   * 優先使用鏡頭原生硬體／系統變焦（方便拉遠 20–30 公分清晰對焦小條碼），
+   * 裝置不支援或超過原生上限時自動無縫補上 Full HD 數位裁切放大。
+   */
+  async setZoom(factor) {
+    const target = Math.max(1, Math.min(3, Number(factor) || 1));
+    this.zoom = target;
+    let appliedNative = 1;
+
+    if (this.nativeZoomRange) {
+      const track = this.stream?.getVideoTracks?.()[0];
+      const clamped = Math.max(this.nativeZoomRange.min, Math.min(this.nativeZoomRange.max, target));
+      if (track) {
+        try {
+          await track.applyConstraints({ advanced: [{ zoom: clamped }] });
+          appliedNative = clamped;
+        } catch {
+          appliedNative = 1;
+        }
+      }
+    }
+
+    this.digitalZoom = Math.max(1, target / Math.max(1, appliedNative));
+    if (this.video) {
+      this.video.style.transformOrigin = 'center center';
+      this.video.style.transform = this.digitalZoom > 1.02 ? `scale(${this.digitalZoom.toFixed(3)})` : '';
+    }
+    return { zoom: this.zoom, native: appliedNative > 1.02, digitalZoom: this.digitalZoom };
+  }
+
+  /** 點擊取景畫面觸發重新對焦（支援的機型會重拉一次焦點再恢復連續對焦） */
+  async refocus() {
+    try {
+      const track = this.stream?.getVideoTracks?.()[0];
+      if (!track) return false;
+      const caps = track.getCapabilities?.();
+      const modes = caps?.focusMode;
+      if (Array.isArray(modes) && modes.includes('single-shot')) {
+        await track.applyConstraints({ advanced: [{ focusMode: 'single-shot' }] });
+        if (modes.includes('continuous')) {
+          setTimeout(() => {
+            if (!this.stopped) {
+              track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] }).catch(() => {});
+            }
+          }, 450);
+        }
+        return true;
+      }
+      if (Array.isArray(modes) && modes.includes('continuous')) {
+        await track.applyConstraints({ advanced: [{ focusMode: 'continuous' }] });
+        return true;
+      }
+    } catch {
+      /* noop */
+    }
+    return false;
+  }
+
+  /** 切換到下一顆後鏡頭（例如從主鏡頭切到超廣角微距或長焦鏡頭） */
+  async switchNextCamera() {
+    if (this.backCameras.length < 2 || this.stopped || !this.running) return false;
+    const idx = this.backCameras.findIndex((d) => d.deviceId === this.currentDeviceId);
+    const next = this.backCameras[(idx + 1) % this.backCameras.length];
+    if (!next?.deviceId) return false;
+
+    const prevZoom = this.zoom;
+    const prevStream = this.stream;
+    try {
+      if (prevStream) prevStream.getTracks().forEach((t) => t.stop());
+      const stream = await openCameraStream(next.deviceId);
+      if (this.stopped) {
+        stream.getTracks().forEach((t) => t.stop());
+        return false;
+      }
+      this.stream = stream;
+      this.currentDeviceId = next.deviceId;
+      this.video.srcObject = stream;
+      await this.video.play().catch(() => {});
+      await this.#waitForFrame();
+      await this.#inspectTrackCapabilities();
+      await this.setZoom(prevZoom);
+      return next.label || true;
+    } catch {
+      return false;
+    }
+  }
+
+  async start({ initialZoom = 1, paused = false } = {}) {
     if (this.running) return;
     this.running = true;
     this.stopped = false;
+    this.decodingPaused = Boolean(paused);
 
     try {
       const stream = await openCameraStream();
@@ -177,9 +380,13 @@ export class BarcodeScanner {
       await this.#waitForFrame();
       if (this.stopped) return;
 
+      await this.#inspectTrackCapabilities();
+      if (initialZoom > 1) await this.setZoom(initialZoom);
+
       const nativeStarted = await this.#startNative();
       this.nativeAvailable = nativeStarted;
       if (!nativeStarted) await this.#startZXing();
+      if (this.decodingPaused) this.#clearTimers();
     } catch (err) {
       this.running = false;
       this.stop();
@@ -255,9 +462,15 @@ export class BarcodeScanner {
   }
 
   async #nativeTick() {
-    if (this.stopped || !this.detector || !this.video.videoWidth) return;
+    if (this.stopped || this.decodingPaused || !this.detector || !this.video.videoWidth) return;
     try {
-      const codes = await this.detector.detect(this.video);
+      let target = this.video;
+      if (this.digitalZoom > 1.05) {
+        /* 數位放大時，只送中央放大後的清晰裁切畫布給原生 BarcodeDetector */
+        this.#ensureCanvas();
+        if (this.#drawCropToCanvas()) target = this.canvas;
+      }
+      const codes = await this.detector.detect(target);
       const hit = codes.find((c) => c.rawValue);
       if (hit) this.#emit(hit.rawValue);
     } catch {
@@ -369,15 +582,21 @@ export class BarcodeScanner {
     this.timer = window.setTimeout(() => this.#zxingTick(), Math.max(16, delay));
   }
 
-  #captureCrop() {
+  #drawCropToCanvas() {
     const v = this.video;
     const { ctx } = this;
-    if (!v.videoWidth || !ctx) return null;
+    if (!v.videoWidth || !ctx) return false;
 
-    const sw = Math.max(40, Math.round(v.videoWidth * CROP.w));
-    const sh = Math.max(40, Math.round(v.videoHeight * CROP.h));
-    const sx = Math.round(v.videoWidth * CROP.x);
-    const sy = Math.round(v.videoHeight * CROP.y);
+    const dz = Math.max(1, this.digitalZoom || 1);
+    const cropW = CROP.w / dz;
+    const cropH = CROP.h / dz;
+    const cropX = (1 - cropW) / 2;
+    const cropY = (1 - cropH) / 2;
+
+    const sw = Math.max(40, Math.round(v.videoWidth * cropW));
+    const sh = Math.max(40, Math.round(v.videoHeight * cropH));
+    const sx = Math.round(v.videoWidth * cropX);
+    const sy = Math.round(v.videoHeight * cropY);
 
     const scale = Math.min(1, DECODE_MAX_W / sw);
     const dw = Math.max(40, Math.round(sw * scale));
@@ -387,11 +606,16 @@ export class BarcodeScanner {
     if (this.canvas.height !== dh) this.canvas.height = dh;
 
     ctx.drawImage(v, sx, sy, sw, sh, 0, 0, dw, dh);
-    return ctx.getImageData(0, 0, dw, dh);
+    return true;
+  }
+
+  #captureCrop() {
+    if (!this.#drawCropToCanvas()) return null;
+    return this.ctx.getImageData(0, 0, this.canvas.width, this.canvas.height);
   }
 
   #zxingTick() {
-    if (this.stopped || this.mode !== 'zxing') return;
+    if (this.stopped || this.decodingPaused || this.mode !== 'zxing') return;
     if (this.worker && this.workerBusy) {
       this.#scheduleZXing(30);
       return;
@@ -490,8 +714,11 @@ export class BarcodeScanner {
       } catch {
         /* noop */
       }
+      this.video.style.transform = '';
       this.video.srcObject = null;
     }
+    this.zoom = 1;
+    this.digitalZoom = 1;
   }
 }
 

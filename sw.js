@@ -1,6 +1,6 @@
 /* 避難包帖 Service Worker：支援靜態檔案離線開啟，絕不攔截跨網域請求（外部地圖程式庫、圖磚與店家查詢皆不下載快取至本機） */
 
-const CACHE_NAME = 'hinanbukuro-v11';
+const CACHE_NAME = 'hinanbukuro-v12';
 
 const APP_SHELL = [
   './',

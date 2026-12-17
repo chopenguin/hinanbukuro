@@ -88,6 +88,8 @@ export function renderScan(view, ctx) {
   let existingStock = null;
   let nudgeTimer = 0;
   let torchOn = false;
+  let zoomLevel = 1;
+  const ZOOM_STEPS = [1, 1.5, 2, 3];
   let decoderState = { mode: null, engine: null, nativeAvailable: false };
   let activeCameraDetect = null;
 
@@ -145,6 +147,7 @@ export function renderScan(view, ctx) {
         <div class="stage-top">
           <span class="stage-badge" id="stage-badge">STANDBY // 相機待命</span>
           <div class="stage-controls">
+            <button type="button" class="stage-pill-btn" data-zoom hidden aria-label="切換放大倍率">1×</button>
             <button type="button" class="stage-pill-btn" data-switch-engine hidden>切至相容模式</button>
             <button type="button" class="stage-pill-btn" id="stage-torch" data-torch hidden aria-label="開關手電筒" aria-pressed="false">
               ${icon('torch')} 補光
@@ -178,9 +181,17 @@ export function renderScan(view, ctx) {
 
   function updateStageControls() {
     const badge = $('#stage-badge');
+    const zoomBtn = $('[data-zoom]');
     const engineBtn = $('[data-switch-engine]');
     const torchBtn = $('#stage-torch');
     const hint = $('#stage-hint');
+
+    if (zoomBtn) {
+      const running = Boolean(scanner?.isRunning());
+      zoomBtn.hidden = !running;
+      zoomBtn.textContent = `${zoomLevel}× 放大`;
+      zoomBtn.classList.toggle('is-on', zoomLevel > 1);
+    }
 
     if (badge) {
       if (!scanner || !scanner.isRunning()) badge.textContent = 'STANDBY // 相機待命';
@@ -266,7 +277,7 @@ export function renderScan(view, ctx) {
     }, 9000);
 
     try {
-      await instance.start();
+      await instance.start({ initialZoom: zoomLevel });
       clearTimeout(watchdog);
       if (scanner !== instance || !video.isConnected) return;
       stage?.classList.remove('stage--idle');
@@ -299,6 +310,15 @@ export function renderScan(view, ctx) {
     } else {
       haptic('light');
     }
+    updateStageControls();
+  }
+
+  async function cycleZoom() {
+    if (!scanner) return;
+    const idx = ZOOM_STEPS.indexOf(zoomLevel);
+    zoomLevel = ZOOM_STEPS[(idx + 1) % ZOOM_STEPS.length];
+    await scanner.setZoom(zoomLevel);
+    haptic('select');
     updateStageControls();
   }
 
@@ -433,8 +453,13 @@ export function renderScan(view, ctx) {
     $('[data-photo]').addEventListener('click', () =>
       photoBarcodeScan({ capture: null, onDecoded: handleMainBarcode })
     );
+    $('[data-zoom]').addEventListener('click', cycleZoom);
     $('[data-torch]').addEventListener('click', toggleTorch);
     $('[data-switch-engine]').addEventListener('click', switchEngine);
+    $('#stage')?.addEventListener('click', (e) => {
+      if (!scanner?.isRunning() || e.target.closest('button')) return;
+      scanner.refocus();
+    });
 
     const inlineInput = $('#inline-code-input');
     const inlineHint = $('#inline-code-hint');

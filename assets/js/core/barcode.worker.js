@@ -10,15 +10,12 @@ try {
   if (!ZXing) throw new Error('ZXing unavailable in worker');
 
   const hints = new Map();
+  /* 聚焦零售商品條碼格式，避免 ITF / CODABAR 在罐頭曲面或泡麵反光上誤讀成亂碼 */
   hints.set(ZXing.DecodeHintType.POSSIBLE_FORMATS, [
     ZXing.BarcodeFormat.EAN_13,
     ZXing.BarcodeFormat.EAN_8,
     ZXing.BarcodeFormat.UPC_A,
     ZXing.BarcodeFormat.UPC_E,
-    ZXing.BarcodeFormat.CODE_128,
-    ZXing.BarcodeFormat.CODE_39,
-    ZXing.BarcodeFormat.ITF,
-    ZXing.BarcodeFormat.CODABAR,
   ]);
   hints.set(ZXing.DecodeHintType.TRY_HARDER, true);
 
@@ -47,12 +44,38 @@ function rotateLuminance(lum, width, height) {
   return out;
 }
 
+let frameCounter = 0;
+
+function stretchLuminance(lum) {
+  let min = 255;
+  let max = 0;
+  for (let i = 0; i < lum.length; i += 4) {
+    const v = lum[i];
+    if (v < min) min = v;
+    if (v > max) max = v;
+  }
+  const span = max - min;
+  if (span < 12 || span >= 210) return lum;
+  const out = new Uint8ClampedArray(lum.length);
+  const scale = 255 / span;
+  for (let i = 0; i < lum.length; i += 1) {
+    const v = (lum[i] - min) * scale;
+    out[i] = v < 0 ? 0 : v > 255 ? 255 : v;
+  }
+  return out;
+}
+
 function decodeBuffer(buffer, width, height, rotate) {
   const ZXing = self.ZXing;
   if (!reader || !ZXing || !buffer) return null;
 
+  frameCounter += 1;
   const rgba = new Uint8ClampedArray(buffer);
   let lum = toLuminance(rgba, width, height);
+  /* 每 3 幀啟用一次對比拉伸＋GlobalHistogramBinarizer，專治亮面泡麵袋反光與深底條碼 */
+  const antiGlare = frameCounter % 3 === 0;
+  if (antiGlare) lum = stretchLuminance(lum);
+
   let w = width;
   let h = height;
 
@@ -64,14 +87,21 @@ function decodeBuffer(buffer, width, height, rotate) {
   }
 
   const source = new ZXing.RGBLuminanceSource(lum, w, h);
-  for (const frame of [source, new ZXing.InvertedLuminanceSource(source)]) {
-    try {
-      const bitmap = new ZXing.BinaryBitmap(new ZXing.HybridBinarizer(frame));
-      const result = reader.decode(bitmap);
-      const text = result?.getText?.();
-      if (text) return text;
-    } catch {
-      /* NotFoundException：此影格沒有條碼 */
+  const binarizers =
+    antiGlare && ZXing.GlobalHistogramBinarizer
+      ? [ZXing.GlobalHistogramBinarizer, ZXing.HybridBinarizer]
+      : [ZXing.HybridBinarizer];
+
+  for (const Binarizer of binarizers) {
+    for (const frame of [source, new ZXing.InvertedLuminanceSource(source)]) {
+      try {
+        const bitmap = new ZXing.BinaryBitmap(new Binarizer(frame));
+        const result = reader.decode(bitmap);
+        const text = result?.getText?.();
+        if (text) return text;
+      } catch {
+        /* NotFoundException：此影格沒有條碼 */
+      }
     }
   }
   return null;
